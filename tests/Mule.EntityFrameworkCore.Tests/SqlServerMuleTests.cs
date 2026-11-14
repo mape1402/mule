@@ -245,7 +245,13 @@ public sealed class SqlServerMuleTests
         }));
 
         Assert.Single(results.Where(x => x.Outcome == MuleReplayOutcome.Scheduled));
-        Assert.Equal(19, results.Count(x => x.Outcome == MuleReplayOutcome.AlreadyScheduled));
+        var outcomes = results
+            .GroupBy(x => x.Outcome)
+            .OrderBy(x => x.Key)
+            .Select(x => $"{x.Key}={x.Count()}");
+        Assert.True(
+            results.Count(x => x.Outcome == MuleReplayOutcome.AlreadyScheduled) == 19,
+            $"Unexpected replay outcomes: {string.Join(", ", outcomes)}");
         Assert.Single(results.Select(x => x.ReplayActionId).Distinct());
 
         var claims = await Task.WhenAll(Enumerable.Range(0, 10).Select(async _ =>
