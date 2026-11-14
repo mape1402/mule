@@ -101,6 +101,30 @@ public static class MuleModelBuilderExtensions
                 replayConfiguration(entity);
         });
 
+        modelBuilder.Entity<MuleLifecycleJournalEntry>(entity =>
+        {
+            entity.HasKey(x => x.EventId);
+            entity.Property(x => x.EventId)
+                .HasConversion(ulidConverter)
+                .HasMaxLength(26)
+                .IsRequired()
+                .ValueGeneratedNever();
+            entity.Property(x => x.ActionId).HasConversion(ulidConverter).HasMaxLength(26).ValueGeneratedNever();
+            entity.Property(x => x.ServiceId).HasMaxLength(256).IsRequired();
+            entity.Property(x => x.Environment).HasMaxLength(128).IsRequired();
+            entity.Property(x => x.InstanceId).HasMaxLength(256).IsRequired();
+            entity.Property(x => x.ApplicationVersion).HasMaxLength(128);
+            entity.Property(x => x.ActionKey).HasMaxLength(256);
+            entity.Property(x => x.Lane).HasMaxLength(128);
+            entity.Property(x => x.CorrelationId).HasMaxLength(128);
+            entity.Property(x => x.Payload).IsRequired();
+            entity.HasIndex(x => new { x.ServiceId, x.Environment, x.InstanceId, x.Sequence }).IsUnique();
+            entity.HasIndex(x => new { x.OccurredOnUtc, x.EventId });
+
+            foreach (var journalConfiguration in options.LifecycleJournalConfigurations)
+                journalConfiguration(entity);
+        });
+
         return modelBuilder;
     }
 }
