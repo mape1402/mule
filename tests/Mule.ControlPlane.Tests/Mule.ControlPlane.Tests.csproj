@@ -7,6 +7,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Mule.ControlPlane.Abstractions\Mule.ControlPlane.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ControlPlane.Server\Mule.ControlPlane.Server.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ControlPlane.Storage.EntityFrameworkCore\Mule.ControlPlane.Storage.EntityFrameworkCore.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="8.0.18" />
   </ItemGroup>
 
 </Project>
