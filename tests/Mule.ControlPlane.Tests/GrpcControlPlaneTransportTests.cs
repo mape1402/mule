@@ -38,7 +38,9 @@ public sealed class GrpcControlPlaneTransportTests
         {
             ServiceId = ServiceId.From("grpc-tests"),
             InstanceId = InstanceId.From("grpc-tests-1"),
-            Environment = EnvironmentId.From("integration")
+            Environment = EnvironmentId.From("integration"),
+            ApplicationVersion = "3.0.0",
+            Capabilities = ["cancel", "replay"]
         };
         var clientServices = new ServiceCollection();
         clientServices.AddLogging();

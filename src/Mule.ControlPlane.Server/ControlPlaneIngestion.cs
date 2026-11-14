@@ -89,5 +89,15 @@ internal sealed class ControlPlaneIngestion : IControlPlaneIngestion
            && envelope.ContractVersion == ControlPlaneEventEnvelope.CurrentContractVersion
            && envelope.Sequence > 0
            && envelope.OccurredOnUtc != default
-           && envelope.Agent == agent;
+           && IsSameAgent(envelope.Agent, agent);
+
+    private static bool IsSameAgent(ControlPlaneAgentIdentity left, ControlPlaneAgentIdentity right)
+        => left != null
+           && right != null
+           && left.ServiceId == right.ServiceId
+           && left.Environment == right.Environment
+           && left.InstanceId == right.InstanceId
+           && string.Equals(left.ApplicationVersion, right.ApplicationVersion, StringComparison.Ordinal)
+           && left.Capabilities.OrderBy(x => x, StringComparer.Ordinal)
+               .SequenceEqual(right.Capabilities.OrderBy(x => x, StringComparer.Ordinal), StringComparer.Ordinal);
 }
