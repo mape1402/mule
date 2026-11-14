@@ -26,14 +26,6 @@ internal partial class EntityFrameworkMuleStorage<TDbContext>
             return Result(MuleReplayOutcome.NotEligible, null);
 
         var branchId = MuleReplayModel.GetBranchId(request);
-        var existingBranch = await Replays
-            .AsNoTracking()
-            .SingleOrDefaultAsync(
-                x => x.SourceActionId == sourceActionId && x.BranchId == branchId,
-                cancellationToken);
-        if (existingBranch != null)
-            return Result(MuleReplayOutcome.ReplayAlreadyExists, existingBranch);
-
         var parent = await Replays
             .AsNoTracking()
             .SingleOrDefaultAsync(x => x.ReplayActionId == sourceActionId, cancellationToken);
@@ -73,7 +65,7 @@ internal partial class EntityFrameworkMuleStorage<TDbContext>
             if (existingRequest != null)
                 return ExistingRequestResult(existingRequest, sourceActionId, request);
 
-            existingBranch = await Replays
+            var existingBranch = await Replays
                 .AsNoTracking()
                 .SingleOrDefaultAsync(
                     x => x.SourceActionId == sourceActionId && x.BranchId == branchId,
