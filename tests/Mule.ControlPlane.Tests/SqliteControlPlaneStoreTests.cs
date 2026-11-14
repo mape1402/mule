@@ -14,7 +14,15 @@ public sealed class SqliteControlPlaneStoreTests
         await using var database = await SqliteDatabase.CreateAsync();
         var identity = Identity();
         var actionId = Ulid.NewUlid();
-        var now = DateTimeOffset.UtcNow;
+        var previousMinute = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var now = new DateTimeOffset(
+            previousMinute.Year,
+            previousMinute.Month,
+            previousMinute.Day,
+            previousMinute.Hour,
+            previousMinute.Minute,
+            10,
+            TimeSpan.Zero);
 
         await using (var scope = database.Provider.CreateAsyncScope())
         {
