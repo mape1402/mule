@@ -26,6 +26,14 @@ dotnet add package Mule.DurableActions.FastLane.Redis
 dotnet add package Mule.DurableActions.CrowCast
 dotnet add package CrowCast.Akka
 dotnet add package Mule.DurableActions.Testing
+
+# Control Plane packages are optional and composable.
+dotnet add package Mule.DurableActions.ControlPlane.Agent
+dotnet add package Mule.DurableActions.ControlPlane.Server
+dotnet add package Mule.DurableActions.ControlPlane.Storage.EntityFrameworkCore
+dotnet add package Mule.DurableActions.ControlPlane.Transport.Local
+dotnet add package Mule.DurableActions.ControlPlane.Transport.Grpc
+dotnet add package Mule.DurableActions.ControlPlane.Web
 ```
 
 - `Mule.DurableActions`: core API, dispatcher, registration, serialization, and contracts.
@@ -36,6 +44,14 @@ dotnet add package Mule.DurableActions.Testing
 - `Mule.DurableActions.FastLane.Redis`: optional Redis-backed buffer for high-throughput, multi-replica foreground work.
 - `Mule.DurableActions.CrowCast`: optional reactive recovery signals for saturated queues, retries, deferrals, and failed replicas.
 - `Mule.DurableActions.Testing`: test harness helpers for durable action assertions.
+- `Mule.DurableActions.ControlPlane.Abstractions`: transport-neutral events, commands, typed identities, and extension contracts.
+- `Mule.DurableActions.ControlPlane.Agent`: runtime journal, event dispatcher, heartbeat, and command execution.
+- `Mule.DurableActions.ControlPlane.Agent.EntityFrameworkCore`: atomic lifecycle journal for EF Core runtimes.
+- `Mule.DurableActions.ControlPlane.Server`: ingestion, command routing, projections, and query services.
+- `Mule.DurableActions.ControlPlane.Storage.EntityFrameworkCore`: provider-agnostic EF Core persistence for the server model.
+- `Mule.DurableActions.ControlPlane.Transport.Local`: in-process agent-to-server transport.
+- `Mule.DurableActions.ControlPlane.Transport.Grpc`: persistent duplex transport for remote runtimes.
+- `Mule.DurableActions.ControlPlane.Web`: Zoorce operations UI with AG Grid, Apache ECharts, and SignalR invalidation.
 
 Package IDs are descriptive, but namespaces stay short:
 
@@ -49,6 +65,10 @@ using Mule.FastLane.InMemory;
 using Mule.FastLane.Redis;
 using Mule.CrowCast;
 using Mule.Testing;
+using Mule.ControlPlane;
+using Mule.ControlPlane.Agent;
+using Mule.ControlPlane.Server;
+using Mule.ControlPlane.Storage.EntityFrameworkCore;
 using StackExchange.Redis;
 ```
 
@@ -1001,6 +1021,255 @@ For large workloads, tune `WorkerCount` and `MaxDegreeOfParallelism` independent
 
 EF Core storage uses optimistic concurrency through `DurableAction.ConcurrencyToken`. When multiple replicas try to lock the same action, one update wins and the others back off without executing that action.
 
+## Control Plane
+
+Mule Control Plane is an optional operational layer for observing and controlling durable actions across one process or many independent services. The runtime remains responsible for executing work; the Control Plane receives lifecycle events, maintains read projections, tracks runtime instances, and routes commands back to the owning service.
+
+![Mule Control Plane architecture](assets/control-plane-overview.png)
+
+The same server model supports two topologies:
+
+- **Local**: a host runs Mule, the Control Plane server, and the UI in one process. `UseLocalTransport()` keeps communication in process while preserving the same contracts, projections, leases, and command model used by the central topology.
+- **Central**: runtime agents maintain duplex gRPC streams to a separate Control Plane server. One server can aggregate many services, environments, and replicas.
+
+Lifecycle delivery is at least once. Every event has a ULID and an agent sequence; server ingestion is idempotent and acknowledges accepted and rejected event ids. Commands use leases, dispatch tokens, and durable runtime receipts so another replica can recover an abandoned command without accepting a stale result from the previous owner.
+
+### Local Topology
+
+Register the Control Plane server and UI, then chain the agent onto the existing Mule registration:
+
+```csharp
+builder.Services.AddMuleControlPlane(controlPlane => controlPlane
+    .Configure(options =>
+    {
+        options.CommandLeaseDuration = TimeSpan.FromSeconds(30);
+        options.AgentOfflineAfter = TimeSpan.FromMinutes(2);
+    })
+    .UseEntityFrameworkCore(
+        options => options.UseSqlite("Data Source=control-plane.db"))
+    .UseWeb(options =>
+    {
+        options.RoutePrefix = "operations";
+        options.ApplicationName = "Mule Operations";
+        options.RequireAuthorization = false;
+    }));
+
+builder.Services.AddMule(mule => mule
+    .UseEntityFrameworkCore<AppDbContext>()
+    .AddActionsFromAssemblyContaining<SendReceiptAction>()
+    .UseControlPlaneAgent(options =>
+    {
+        options.Identity = new ControlPlaneAgentIdentity
+        {
+            ServiceId = ServiceId.From("billing-api"),
+            Environment = EnvironmentId.From("production"),
+            InstanceId = InstanceId.From(Environment.MachineName),
+            ApplicationVersion = "3.0.0",
+            Capabilities = ["cancel", "replay", "local"]
+        };
+    }, agent => agent
+        .UseEntityFrameworkCoreJournal<AppDbContext>()
+        .UseLocalTransport()));
+
+app.MapMuleControlPlaneWeb();
+```
+
+`UseEntityFrameworkCoreJournal<TDbContext>()` installs an EF Core `SaveChangesInterceptor`. Mule does not require the application to modify its `DbContext`. Lifecycle journal rows are added through the same context and committed in the same transaction as durable action state. If the application transaction rolls back, its Control Plane event rolls back too.
+
+The default agent journal is a durable JSON-lines file. It is useful for non-EF providers and simple hosts, but the EF journal is recommended when the runtime already uses `Mule.DurableActions.EntityFrameworkCore` and atomic action/event persistence is required.
+
+### Central Topology
+
+The central host registers storage, gRPC, and the web UI:
+
+```csharp
+builder.Services.AddMuleControlPlane(controlPlane => controlPlane
+    .UseEntityFrameworkCore(
+        options => options.UseNpgsql(configuration.GetConnectionString("ControlPlane")))
+    .UseGrpcServer()
+    .UseWeb(options =>
+    {
+        options.RoutePrefix = "operations";
+        options.ApplicationName = "Mule Central Operations";
+        options.RequireAuthorization = true;
+        options.ViewPolicy = "MuleControlPlane.View";
+        options.ExecutePolicy = "MuleControlPlane.Execute";
+    }));
+
+app.MapMuleControlPlaneGrpc();
+app.MapMuleControlPlaneWeb();
+```
+
+Each runtime chains the gRPC transport onto its Mule registration:
+
+```csharp
+builder.Services.AddMule(mule => mule
+    .UseEntityFrameworkCore<AppDbContext>()
+    .AddActionsFromAssemblyContaining<SendReceiptAction>()
+    .UseControlPlaneAgent(options =>
+    {
+        options.Identity = new ControlPlaneAgentIdentity
+        {
+            ServiceId = ServiceId.From("billing-api"),
+            Environment = EnvironmentId.From("production"),
+            InstanceId = InstanceId.From(Environment.MachineName),
+            ApplicationVersion = "3.0.0",
+            Capabilities = ["cancel", "replay", "grpc"]
+        };
+        options.BatchSize = 256;
+        options.DispatchInterval = TimeSpan.FromSeconds(1);
+        options.HeartbeatInterval = TimeSpan.FromSeconds(10);
+    }, agent => agent
+        .UseEntityFrameworkCoreJournal<AppDbContext>()
+        .UseGrpcTransport(options =>
+            options.Address = new Uri("https://control-plane.internal"))));
+```
+
+The agent reconnects after transport failures and replays journal entries that were not acknowledged. On startup, pending journal entries survive process restarts. Heartbeats expose the last acknowledged sequence, pending journal depth, and oldest pending event.
+
+### Agent Options
+
+| Option | Default | Purpose |
+| --- | ---: | --- |
+| `Identity` | required | Stable service, environment, and replica identity sent with every event and heartbeat. |
+| `JournalPath` | `.mule/control-plane/events.jsonl` | File journal path and command receipt sidecar location. |
+| `BatchSize` | `128` | Maximum journal events sent in one transport batch. |
+| `DispatchInterval` | `2 seconds` | Maximum idle wait before checking the journal again. |
+| `HeartbeatInterval` | `30 seconds` | Runtime liveness and journal-state publication interval. |
+| `ReconnectDelay` | `5 seconds` | Delay after event or command stream failures. |
+
+### Server Options
+
+| Option | Default | Purpose |
+| --- | ---: | --- |
+| `CommandBatchSize` | `32` | Maximum commands leased to an agent in one claim. |
+| `CommandLeaseDuration` | `1 minute` | Time before another replica may recover an unfinished command. |
+| `CommandPollInterval` | `5 seconds` | Fallback wait when no command is available. New commands also pulse waiting local readers. |
+| `AgentOfflineAfter` | `2 minutes` | Heartbeat age after which a runtime is no longer counted as connected. |
+
+### Storage Model Customization
+
+The Control Plane server storage is pure EF Core and does not contain provider-specific SQL. The package supplies portable defaults, while the host can extend or replace field mappings and indexes:
+
+```csharp
+controlPlane.UseEntityFrameworkCore(
+    options => options.UseNpgsql(connectionString),
+    model =>
+    {
+        model.ConfigureEvents = entity =>
+            entity.Property(x => x.Payload).HasColumnType("bytea");
+
+        model.ConfigureActions = entity =>
+            entity.Property(x => x.CorrelationId).HasMaxLength(80);
+
+        model.ConfigureAgents = entity =>
+            entity.Property(x => x.ApplicationVersion).HasMaxLength(64);
+
+        model.ConfigureCommands = entity =>
+            entity.Property(x => x.Reason).HasMaxLength(500);
+
+        model.ConfigureActivity = entity =>
+            entity.HasIndex(x => x.BucketOnUtc);
+    });
+```
+
+Available hooks are `ConfigureEvents`, `ConfigureActions`, `ConfigureAgents`, `ConfigureCommands`, and `ConfigureActivity`. They run after Mule's defaults, following open/closed storage design: the contracts stay stable while each host controls provider details.
+
+### Authentication And Transport
+
+The web package uses normal ASP.NET Core authorization policies. Keep `RequireAuthorization = true` outside local development and register `ViewPolicy` and `ExecutePolicy` in the host.
+
+Runtime command authorization is independent from UI authorization. Replace the permissive default with an application policy:
+
+```csharp
+agent.UseCommandAuthorization<RuntimeCommandAuthorization>();
+
+public sealed class RuntimeCommandAuthorization : IControlPlaneAuthorizationPolicy
+{
+    public ValueTask<bool> CanExecuteAsync(
+        ControlPlaneCommandEnvelope command,
+        CancellationToken cancellationToken = default)
+        => ValueTask.FromResult(command.RequestedBy is not null);
+}
+```
+
+For managed identity, mTLS, signed headers, or another authentication mechanism, provide an `IControlPlaneCredentialProvider`. `GrpcControlPlaneOptions.ChannelOptions` and `ChannelFactory` also allow the host to own handler, certificate, proxy, and channel construction:
+
+```csharp
+builder.Services.AddSingleton<IControlPlaneCredentialProvider, RuntimeCredentialProvider>();
+
+agent.UseGrpcTransport(options =>
+{
+    options.Address = new Uri("https://control-plane.internal");
+    options.ChannelFactory = (address, channelOptions) =>
+    {
+        channelOptions.HttpHandler = BuildAuthenticatedHandler();
+        return GrpcChannel.ForAddress(address, channelOptions);
+    };
+});
+```
+
+Mule does not require or expose a connection string for this transport. Credential acquisition and channel ownership stay in the host.
+
+### Commands And Extension Points
+
+Cancel and replay handlers are registered by the agent package. Commands are durable on the server, targeted by service and environment, optionally targeted to one instance, and completed only when the active dispatch token matches.
+
+Additional runtime commands can be registered without adding every action to DI:
+
+```csharp
+agent.AddCommandHandler<RefreshCacheCommandHandler>();
+
+public sealed class RefreshCacheCommandHandler : IControlPlaneCommandHandler
+{
+    public ControlPlaneCommandKind Kind => (ControlPlaneCommandKind)100;
+
+    public async ValueTask<ControlPlaneCommandExecutionResult> ExecuteAsync(
+        ControlPlaneCommandEnvelope command,
+        CancellationToken cancellationToken = default)
+    {
+        await RefreshAsync(cancellationToken);
+        return ControlPlaneCommandExecutionResult.Completed("Cache refreshed.");
+    }
+}
+```
+
+The public extension contracts are:
+
+- `IControlPlaneJournal`: append, read, acknowledge, and inspect durable agent events.
+- `IControlPlaneTransport`: event batches, heartbeats, command stream, and command results.
+- `IControlPlaneIngestion`: transport-neutral server ingestion.
+- `IControlPlaneQueryService`: dashboard, action, event, agent, and command read models.
+- `IControlPlaneCommandService`: idempotent command scheduling and result lookup.
+- `IControlPlaneCommandHandler`: runtime command execution.
+- `IControlPlaneAuthorizationPolicy`: runtime authorization before command execution.
+- `IControlPlaneCredentialProvider`: per-connection gRPC metadata.
+
+### Operations UI
+
+`Mule.DurableActions.ControlPlane.Web` uses the Zoorce application shell, AG Grid for action, runtime, and command catalogs, and Apache ECharts for operational charts. SignalR publishes coalesced invalidations after state changes, so dashboards refresh quickly without requiring exact event-by-event realtime delivery.
+
+The dashboard includes pending, executing, completed, failed, and cancelled totals; connected runtime instances; backlog by lane; failures by action key; and 24-hour activity. The action catalog exposes lifecycle history and authorized cancel/replay commands.
+
+### Control Plane Samples
+
+Run a self-contained runtime and local Control Plane:
+
+```bash
+dotnet run --project samples/Mule.ControlPlane.LocalSample/Mule.ControlPlane.LocalSample.csproj --framework net10.0
+```
+
+Open the `/operations` URL printed by ASP.NET Core. Enqueue a sample batch with `POST /sample/enqueue?count=25`.
+
+Run the central topology in two terminals:
+
+```bash
+dotnet run --project samples/Mule.ControlPlane.ServerSample/Mule.ControlPlane.ServerSample.csproj --framework net10.0
+dotnet run --project samples/Mule.ControlPlane.RuntimeSample/Mule.ControlPlane.RuntimeSample.csproj --framework net10.0
+```
+
+The central UI is available at `http://localhost:5089/operations`; the runtime connects to the HTTP/2 gRPC endpoint on port `5088` and continuously emits sample work.
+
 ## Diagnostics
 
 Providers expose `IMuleDiagnostics`:
@@ -1159,3 +1428,5 @@ dotnet run --project samples/Mule.Samples.Redis/Mule.Samples.Redis.csproj --fram
 ```
 
 Set `MULE_REDIS_CONNECTION_STRING` when Redis is not available at `localhost:6379`. The sample enqueues a payment action, waits for its handler, and reads the completed count from `IMuleDiagnostics` backed entirely by Redis.
+
+The three Control Plane samples are documented in the [Control Plane](#control-plane) section and demonstrate local and central deployments with the same server model.
