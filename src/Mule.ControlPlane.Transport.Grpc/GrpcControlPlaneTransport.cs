@@ -19,6 +19,7 @@ internal sealed class GrpcControlPlaneTransport : IControlPlaneTransport, IAsync
     private GrpcChannel _channel;
     private AsyncDuplexStreamingCall<AgentMessage, ServerMessage> _call;
     private Task _reader;
+    private CancellationTokenSource _connectionCancellation;
     private ControlPlaneAgentIdentity _identity;
 
     public GrpcControlPlaneTransport(IOptions<GrpcControlPlaneOptions> options, IControlPlaneCredentialProvider credentials = null)
@@ -59,9 +60,23 @@ internal sealed class GrpcControlPlaneTransport : IControlPlaneTransport, IAsync
         ControlPlaneAgentIdentity agent,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        await EnsureConnectedAsync(agent, cancellationToken);
-        await foreach (var command in _commands.Reader.ReadAllAsync(cancellationToken))
-            yield return command;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            await EnsureConnectedAsync(agent, cancellationToken);
+            while (_commands.Reader.TryRead(out var command))
+                yield return command;
+
+            var reader = _reader;
+            var available = _commands.Reader.WaitToReadAsync(cancellationToken).AsTask();
+            var completed = await Task.WhenAny(available, reader);
+            if (completed == reader)
+            {
+                await reader;
+                continue;
+            }
+            if (!await available)
+                yield break;
+        }
     }
 
     public async ValueTask SendCommandResultAsync(ControlPlaneCommandResult result, CancellationToken cancellationToken = default)
@@ -72,11 +87,11 @@ internal sealed class GrpcControlPlaneTransport : IControlPlaneTransport, IAsync
 
     private async ValueTask EnsureConnectedAsync(ControlPlaneAgentIdentity agent, CancellationToken cancellationToken)
     {
-        if (_call != null && _reader is { IsCompleted: false }) return;
+        if (_call != null && _reader is { IsCompleted: false } && _identity == agent) return;
         await _connectionGate.WaitAsync(cancellationToken);
         try
         {
-            if (_call != null && _reader is { IsCompleted: false }) return;
+            if (_call != null && _reader is { IsCompleted: false } && _identity == agent) return;
             if (_options.Address == null) throw new InvalidOperationException("A Control Plane gRPC address is required.");
             await DisposeConnectionAsync();
             var channelOptions = _options.ChannelOptions ?? new GrpcChannelOptions();
@@ -88,9 +103,11 @@ internal sealed class GrpcControlPlaneTransport : IControlPlaneTransport, IAsync
                 foreach (var pair in await _credentials.GetHeadersAsync(cancellationToken))
                     headers.Add(pair.Key, pair.Value);
             }
-            _call = new ControlPlaneStream.ControlPlaneStreamClient(_channel).Connect(headers, cancellationToken: cancellationToken);
+            _connectionCancellation = new CancellationTokenSource();
+            _call = new ControlPlaneStream.ControlPlaneStreamClient(_channel)
+                .Connect(headers, cancellationToken: _connectionCancellation.Token);
             _identity = agent;
-            _reader = ReadServerAsync(_call.ResponseStream, cancellationToken);
+            _reader = ReadServerAsync(_call.ResponseStream, _connectionCancellation.Token);
             await WriteAsync(new AgentMessage { Hello = new HelloMessage { Agent = GrpcControlPlaneMapper.ToMessage(agent) } }, cancellationToken);
         }
         finally
@@ -126,6 +143,16 @@ internal sealed class GrpcControlPlaneTransport : IControlPlaneTransport, IAsync
         {
             foreach (var completion in _acknowledgements.Values)
                 completion.TrySetException(exception);
+            throw;
+        }
+        finally
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                var exception = new IOException("The Control Plane gRPC stream was closed.");
+                foreach (var completion in _acknowledgements.Values)
+                    completion.TrySetException(exception);
+            }
         }
     }
 
@@ -138,20 +165,32 @@ internal sealed class GrpcControlPlaneTransport : IControlPlaneTransport, IAsync
 
     private async ValueTask DisposeConnectionAsync()
     {
-        if (_call != null)
+        var call = _call;
+        var reader = _reader;
+        var cancellation = _connectionCancellation;
+        _call = null;
+        _reader = null;
+        _connectionCancellation = null;
+        _identity = null;
+        cancellation?.Cancel();
+        if (call != null)
         {
-            try { await _call.RequestStream.CompleteAsync(); } catch { }
-            _call.Dispose();
-            _call = null;
+            try { await call.RequestStream.CompleteAsync(); } catch { }
+            call.Dispose();
         }
+        if (reader != null)
+        {
+            try { await reader; } catch { }
+        }
+        cancellation?.Dispose();
         _channel?.Dispose();
         _channel = null;
-        _reader = null;
     }
 
     public async ValueTask DisposeAsync()
     {
         await DisposeConnectionAsync();
+        _commands.Writer.TryComplete();
         _connectionGate.Dispose();
         _writeGate.Dispose();
     }

@@ -3,16 +3,24 @@ namespace Mule.ControlPlane.Agent.EntityFrameworkCore;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Mule.ControlPlane.Agent;
 using Mule.EntityFrameworkCore;
 
 internal sealed class EntityFrameworkControlPlaneJournal<TDbContext> : IControlPlaneJournal
     where TDbContext : DbContext
 {
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ControlPlaneAgentIdentity _identity;
     private long _lastAcknowledgedSequence;
 
-    public EntityFrameworkControlPlaneJournal(IServiceScopeFactory scopeFactory)
-        => _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
+    public EntityFrameworkControlPlaneJournal(
+        IServiceScopeFactory scopeFactory,
+        IOptions<MuleControlPlaneAgentOptions> options)
+    {
+        _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
+        _identity = options?.Value.Identity ?? throw new InvalidOperationException("A Control Plane agent identity is required.");
+    }
 
     public async ValueTask<ControlPlaneEventEnvelope> AppendAsync(
         ControlPlaneEventEnvelope envelope,
@@ -35,11 +43,12 @@ internal sealed class EntityFrameworkControlPlaneJournal<TDbContext> : IControlP
         var db = scope.ServiceProvider.GetRequiredService<TDbContext>();
         var entries = await db.Set<MuleLifecycleJournalEntry>()
             .AsNoTracking()
+            .Where(x => x.ServiceId == _identity.ServiceId.Value && x.Environment == _identity.Environment.Value)
             .OrderBy(x => x.OccurredOnUtc)
             .ThenBy(x => x.Sequence)
             .Take(Math.Max(1, batchSize))
             .ToListAsync(cancellationToken);
-        return entries.Select(EntityFrameworkControlPlaneJournalMapper.ToEnvelope).ToArray();
+        return entries.Select(item => EntityFrameworkControlPlaneJournalMapper.ToEnvelope(item, _identity)).ToArray();
     }
 
     public async ValueTask AcknowledgeAsync(
@@ -66,7 +75,8 @@ internal sealed class EntityFrameworkControlPlaneJournal<TDbContext> : IControlP
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TDbContext>();
-        var query = db.Set<MuleLifecycleJournalEntry>().AsNoTracking();
+        var query = db.Set<MuleLifecycleJournalEntry>().AsNoTracking()
+            .Where(x => x.ServiceId == _identity.ServiceId.Value && x.Environment == _identity.Environment.Value);
         return new ControlPlaneJournalState(
             Interlocked.Read(ref _lastAcknowledgedSequence),
             await query.CountAsync(cancellationToken),
@@ -110,11 +120,13 @@ internal static class EntityFrameworkControlPlaneJournalMapper
         Metadata = JsonSerializer.Serialize(value.Metadata, Json)
     };
 
-    public static ControlPlaneEventEnvelope ToEnvelope(MuleLifecycleJournalEntry value) => new()
+    public static ControlPlaneEventEnvelope ToEnvelope(
+        MuleLifecycleJournalEntry value,
+        ControlPlaneAgentIdentity dispatchingAgent = null) => new()
     {
         EventId = value.EventId,
         Sequence = value.Sequence,
-        Agent = new ControlPlaneAgentIdentity
+        Agent = dispatchingAgent ?? new ControlPlaneAgentIdentity
         {
             ServiceId = ServiceId.From(value.ServiceId),
             Environment = EnvironmentId.From(value.Environment),

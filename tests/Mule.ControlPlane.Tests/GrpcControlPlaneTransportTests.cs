@@ -85,6 +85,8 @@ public sealed class GrpcControlPlaneTransportTests
         await using var commands = transport.ReadCommandsAsync(identity, timeout.Token).GetAsyncEnumerator(timeout.Token);
         Assert.True(await commands.MoveNextAsync());
         Assert.Equal(command.CommandId, commands.Current.CommandId);
+        var dispatchToken = commands.Current.DispatchToken;
+        Assert.NotEqual(Ulid.Empty, dispatchToken);
 
         await transport.SendCommandResultAsync(new ControlPlaneCommandResult
         {
@@ -92,7 +94,8 @@ public sealed class GrpcControlPlaneTransportTests
             Agent = identity,
             Status = ControlPlaneCommandStatus.Completed,
             OccurredOnUtc = DateTimeOffset.UtcNow,
-            Message = "done"
+            Message = "done",
+            DispatchToken = dispatchToken
         }, timeout.Token);
         var result = await WaitForResultAsync(server.Services, command.CommandId, TimeSpan.FromSeconds(5));
         Assert.Equal(ControlPlaneCommandStatus.Completed, result.Status);

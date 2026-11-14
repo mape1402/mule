@@ -15,4 +15,6 @@ public sealed record ControlPlaneCommandResult
     public string Message { get; init; }
 
     public byte[] Payload { get; init; } = Array.Empty<byte>();
+
+    public Ulid DispatchToken { get; init; }
 }

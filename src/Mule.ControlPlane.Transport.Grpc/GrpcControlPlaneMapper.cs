@@ -104,7 +104,8 @@ internal static class GrpcControlPlaneMapper
         HasExpiration = value.ExpiresOnUtc.HasValue,
         ExpiresUnixMs = value.ExpiresOnUtc?.ToUnixTimeMilliseconds() ?? 0,
         RequestedBy = value.RequestedBy ?? string.Empty,
-        Reason = value.Reason ?? string.Empty
+        Reason = value.Reason ?? string.Empty,
+        DispatchToken = value.DispatchToken == Ulid.Empty ? string.Empty : value.DispatchToken.ToString()
     };
 
     public static ControlPlaneCommandEnvelope ToModel(CommandMessage value) => new()
@@ -121,7 +122,8 @@ internal static class GrpcControlPlaneMapper
         CreatedOnUtc = DateTimeOffset.FromUnixTimeMilliseconds(value.CreatedUnixMs),
         ExpiresOnUtc = value.HasExpiration ? DateTimeOffset.FromUnixTimeMilliseconds(value.ExpiresUnixMs) : null,
         RequestedBy = Empty(value.RequestedBy),
-        Reason = Empty(value.Reason)
+        Reason = Empty(value.Reason),
+        DispatchToken = string.IsNullOrWhiteSpace(value.DispatchToken) ? Ulid.Empty : Ulid.Parse(value.DispatchToken)
     };
 
     public static CommandResultMessage ToMessage(ControlPlaneCommandResult value) => new()
@@ -132,7 +134,8 @@ internal static class GrpcControlPlaneMapper
         OccurredUnixMs = value.OccurredOnUtc.ToUnixTimeMilliseconds(),
         ErrorCode = value.ErrorCode ?? string.Empty,
         Message = value.Message ?? string.Empty,
-        Payload = ByteString.CopyFrom(value.Payload)
+        Payload = ByteString.CopyFrom(value.Payload),
+        DispatchToken = value.DispatchToken == Ulid.Empty ? string.Empty : value.DispatchToken.ToString()
     };
 
     public static ControlPlaneCommandResult ToModel(CommandResultMessage value) => new()
@@ -143,7 +146,8 @@ internal static class GrpcControlPlaneMapper
         OccurredOnUtc = DateTimeOffset.FromUnixTimeMilliseconds(value.OccurredUnixMs),
         ErrorCode = Empty(value.ErrorCode),
         Message = Empty(value.Message),
-        Payload = value.Payload.ToByteArray()
+        Payload = value.Payload.ToByteArray(),
+        DispatchToken = string.IsNullOrWhiteSpace(value.DispatchToken) ? Ulid.Empty : Ulid.Parse(value.DispatchToken)
     };
 
     private static string Empty(string value) => string.IsNullOrEmpty(value) ? null : value;

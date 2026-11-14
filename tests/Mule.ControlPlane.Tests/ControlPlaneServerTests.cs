@@ -84,7 +84,8 @@ public sealed class ControlPlaneServerTests
                 Agent = identity,
                 Status = ControlPlaneCommandStatus.Completed,
                 OccurredOnUtc = DateTimeOffset.UtcNow,
-                Message = "cancelled"
+                Message = "cancelled",
+                DispatchToken = claimed.Single().DispatchToken
             });
         }
 
@@ -128,18 +129,75 @@ public sealed class ControlPlaneServerTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => ingestion.IngestAsync(identity, [value]).AsTask());
     }
 
-    private static ServiceProvider CreateProvider()
+    [Fact]
+    public async Task CommandLeaseCanBeRecoveredAndRejectsAStaleResult()
+    {
+        await using var provider = CreateProvider(options => options.CommandLeaseDuration = TimeSpan.FromSeconds(1));
+        var firstAgent = Identity();
+        var secondAgent = firstAgent with { InstanceId = InstanceId.From("billing-2") };
+        var command = new ControlPlaneCommandEnvelope
+        {
+            CommandId = Ulid.NewUlid(),
+            Kind = ControlPlaneCommandKind.CancelAction,
+            ServiceId = firstAgent.ServiceId,
+            Environment = firstAgent.Environment,
+            PayloadType = ContractType.From("mule.cancel-action.v1"),
+            CreatedOnUtc = DateTimeOffset.UtcNow
+        };
+        var now = DateTimeOffset.UtcNow;
+
+        await using (var scope = provider.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<IControlPlaneCommandService>().ScheduleAsync(command);
+
+        ControlPlaneCommandEnvelope first;
+        await using (var scope = provider.CreateAsyncScope())
+            first = Assert.Single(await scope.ServiceProvider.GetRequiredService<IControlPlaneServerStore>()
+                .ClaimCommandsAsync(firstAgent, 1, now));
+
+        await using (var scope = provider.CreateAsyncScope())
+            Assert.Empty(await scope.ServiceProvider.GetRequiredService<IControlPlaneServerStore>()
+                .ClaimCommandsAsync(secondAgent, 1, now.AddMilliseconds(500)));
+
+        ControlPlaneCommandEnvelope recovered;
+        await using (var scope = provider.CreateAsyncScope())
+            recovered = Assert.Single(await scope.ServiceProvider.GetRequiredService<IControlPlaneServerStore>()
+                .ClaimCommandsAsync(secondAgent, 1, now.AddSeconds(2)));
+        Assert.NotEqual(first.DispatchToken, recovered.DispatchToken);
+
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<IControlPlaneServerStore>();
+            await store.RecordCommandResultAsync(Result(command.CommandId, firstAgent, first.DispatchToken));
+            Assert.Null(await store.GetCommandResultAsync(command.CommandId));
+            await store.RecordCommandResultAsync(Result(command.CommandId, secondAgent, recovered.DispatchToken));
+            Assert.Equal(ControlPlaneCommandStatus.Completed, (await store.GetCommandResultAsync(command.CommandId)).Status);
+        }
+    }
+
+    private static ServiceProvider CreateProvider(Action<MuleControlPlaneServerOptions> configure = null)
     {
         var services = new ServiceCollection();
         var databaseName = Guid.NewGuid().ToString();
         services.AddLogging();
-        services.AddMuleControlPlane(controlPlane => controlPlane.UseEntityFrameworkCore(
-            options => options.UseInMemoryDatabase(databaseName)));
+        services.AddMuleControlPlane(controlPlane =>
+        {
+            if (configure != null) controlPlane.Configure(configure);
+            controlPlane.UseEntityFrameworkCore(options => options.UseInMemoryDatabase(databaseName));
+        });
         var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         scope.ServiceProvider.GetRequiredService<ControlPlaneDbContext>().Database.EnsureCreated();
         return provider;
     }
+
+    private static ControlPlaneCommandResult Result(Ulid commandId, ControlPlaneAgentIdentity agent, Ulid dispatchToken) => new()
+    {
+        CommandId = commandId,
+        Agent = agent,
+        Status = ControlPlaneCommandStatus.Completed,
+        OccurredOnUtc = DateTimeOffset.UtcNow,
+        DispatchToken = dispatchToken
+    };
 
     private static ControlPlaneAgentIdentity Identity() => new()
     {

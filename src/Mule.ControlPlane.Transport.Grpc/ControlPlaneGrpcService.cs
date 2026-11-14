@@ -24,9 +24,14 @@ internal sealed class ControlPlaneGrpcService : ControlPlaneStream.ControlPlaneS
         var identity = GrpcControlPlaneMapper.ToModel(requestStream.Current.Hello.Agent);
         var writeGate = new SemaphoreSlim(1, 1);
         await WriteAsync(responseStream, writeGate, new ServerMessage { HelloAck = true }, context.CancellationToken);
-        var receive = ReceiveAsync(identity, requestStream, responseStream, writeGate, context.CancellationToken);
-        var dispatch = DispatchCommandsAsync(identity, responseStream, writeGate, context.CancellationToken);
-        await Task.WhenAny(receive, dispatch);
+        using var connection = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
+        var receive = ReceiveAsync(identity, requestStream, responseStream, writeGate, connection.Token);
+        var dispatch = DispatchCommandsAsync(identity, responseStream, writeGate, connection.Token);
+        var completed = await Task.WhenAny(receive, dispatch);
+        connection.Cancel();
+        await completed;
+        try { await Task.WhenAll(receive, dispatch); }
+        catch (OperationCanceledException) when (connection.IsCancellationRequested) { }
     }
 
     private async Task ReceiveAsync(
