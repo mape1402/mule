@@ -7,6 +7,7 @@ using Mule.Cancellation;
 using Mule.Configuration;
 using Mule.Diagnostics;
 using Mule.Dispatching;
+using Mule.Lifecycle;
 using Mule.Replay;
 
 public static class MuleServiceCollectionExtensions
@@ -29,6 +30,7 @@ public static class MuleServiceCollectionExtensions
         services.TryAddSingleton<MuleSchedulerSignal>();
         services.TryAddSingleton<IMuleCommitNotifier, AmbientTransactionMuleCommitNotifier>();
         services.TryAddSingleton<IMuleReplayCommitNotifier, AmbientTransactionMuleReplayCommitNotifier>();
+        services.TryAddSingleton<IMuleLifecycleObserver, NullMuleLifecycleObserver>();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<IMuleClient, MuleClient>();
         services.TryAddScoped<IMuleCancellationService, MuleCancellationService>();

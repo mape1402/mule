@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Mule.Diagnostics;
+using Mule.Lifecycle;
 
 internal sealed class MuleActionExecutor : IMuleActionExecutor
 {
@@ -13,6 +14,7 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
     private readonly MuleSettings _settings;
     private readonly MuleRuntimeMetrics _metrics;
     private readonly ILogger<MuleActionExecutor> _logger;
+    private readonly IMuleLifecycleObserver _lifecycle;
     private readonly object _gate = new();
     private readonly Dictionary<string, LaneExecutor> _lanes = new(StringComparer.OrdinalIgnoreCase);
     private CancellationToken _stoppingToken;
@@ -22,13 +24,15 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
         MuleSchedulerSignal schedulerSignal,
         IOptions<MuleSettings> settings,
         MuleRuntimeMetrics metrics,
-        ILogger<MuleActionExecutor> logger)
+        ILogger<MuleActionExecutor> logger,
+        IMuleLifecycleObserver lifecycle = null)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _schedulerSignal = schedulerSignal ?? throw new ArgumentNullException(nameof(schedulerSignal));
         _settings = settings?.Value ?? throw new ArgumentNullException(nameof(settings));
         _metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _lifecycle = lifecycle ?? new NullMuleLifecycleObserver();
     }
 
     public IReadOnlyCollection<Task> Start(CancellationToken stoppingToken)
@@ -180,9 +184,13 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
         var registry = scope.ServiceProvider.GetRequiredService<MuleActionRegistry>();
         DateTimeOffset? nextAttemptOnUtc = null;
         DateTimeOffset? completedOnUtc = null;
+        string failureError = null;
 
         try
         {
+            var startedOnUtc = DateTimeOffset.UtcNow;
+            await NotifyAsync(MuleLifecycleEventKind.ExecutionStarted, action, startedOnUtc, null, cancellationToken);
+            await NotifyAsync(MuleLifecycleEventKind.AttemptStarted, action, startedOnUtc, new { Attempt = action.Attempts + 1 }, cancellationToken);
             if (!registry.TryGetHandler(action.Key, out var handler))
                 throw new InvalidOperationException($"No Mule handler is registered for action key '{action.Key}'.");
 
@@ -193,6 +201,7 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
         }
         catch (Exception ex)
         {
+            failureError = ex.ToString();
             var nextAttempt = action.Attempts + 1;
             var retryPolicy = GetRetryPolicy(action.Lane);
             nextAttemptOnUtc = nextAttempt >= retryPolicy.MaxAttempts
@@ -212,7 +221,41 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
 
         if (_settings.CleanupMode == MuleCleanupMode.Scheduled && completedOnUtc != null)
             _schedulerSignal.SignalCleanupAt(completedOnUtc.Value.Add(GetCompletedRetention()));
+
+        if (completedOnUtc != null)
+        {
+            await NotifyAsync(MuleLifecycleEventKind.ActionCompleted, action, completedOnUtc.Value, null, cancellationToken);
+        }
+        else if (nextAttemptOnUtc != null)
+        {
+            await NotifyAsync(MuleLifecycleEventKind.AttemptFailed, action, DateTimeOffset.UtcNow,
+                new { Error = failureError, NextAttemptOnUtc = nextAttemptOnUtc }, cancellationToken);
+            await NotifyAsync(MuleLifecycleEventKind.RetryScheduled, action, DateTimeOffset.UtcNow,
+                new { NextAttemptOnUtc = nextAttemptOnUtc }, cancellationToken);
+        }
+        else
+        {
+            await NotifyAsync(MuleLifecycleEventKind.RetriesExhausted, action, DateTimeOffset.UtcNow,
+                new { Error = failureError }, cancellationToken);
+        }
     }
+
+    private ValueTask NotifyAsync(
+        MuleLifecycleEventKind kind,
+        DurableAction action,
+        DateTimeOffset occurredOnUtc,
+        object payload,
+        CancellationToken cancellationToken)
+        => _lifecycle.OnEventAsync(new MuleLifecycleEvent
+        {
+            Kind = kind,
+            ActionId = action.Id,
+            ActionKey = action.Key,
+            Lane = action.Lane,
+            CorrelationId = action.CorrelationId,
+            OccurredOnUtc = occurredOnUtc,
+            Payload = payload
+        }, cancellationToken);
 
     private IReadOnlyCollection<string> GetLaneNames()
         => new[] { MuleSettings.DefaultLane }

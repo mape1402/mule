@@ -2,18 +2,25 @@ namespace Mule;
 
 using System.Text.Json;
 using Mule.Dispatching;
+using Mule.Lifecycle;
 
 internal sealed class MuleClient : IMuleClient
 {
     private readonly IMuleStorage _storage;
     private readonly IMuleSerializer _serializer;
     private readonly IMuleCommitNotifier _commitNotifier;
+    private readonly IMuleLifecycleObserver _lifecycle;
 
-    public MuleClient(IMuleStorage storage, IMuleSerializer serializer, IMuleCommitNotifier commitNotifier)
+    public MuleClient(
+        IMuleStorage storage,
+        IMuleSerializer serializer,
+        IMuleCommitNotifier commitNotifier,
+        IMuleLifecycleObserver lifecycle = null)
     {
         _storage = storage ?? throw new ArgumentNullException(nameof(storage));
         _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
         _commitNotifier = commitNotifier ?? throw new ArgumentNullException(nameof(commitNotifier));
+        _lifecycle = lifecycle ?? new NullMuleLifecycleObserver();
     }
 
     public ValueTask<Ulid> EnqueueAsync<TPayload>(
@@ -62,6 +69,16 @@ internal sealed class MuleClient : IMuleClient
 
             actionIds.Add(actionId);
             await _commitNotifier.NotifySavedAsync(actionId, action.Lane, cancellationToken);
+            await _lifecycle.OnEventAsync(new MuleLifecycleEvent
+            {
+                Kind = MuleLifecycleEventKind.ActionCreated,
+                ActionId = actionId,
+                ActionKey = action.Key,
+                Lane = action.Lane,
+                CorrelationId = action.CorrelationId,
+                OccurredOnUtc = action.CreatedOnUtc,
+                Payload = new { action.PayloadType, action.Metadata }
+            }, cancellationToken);
         }
 
         return actionIds;

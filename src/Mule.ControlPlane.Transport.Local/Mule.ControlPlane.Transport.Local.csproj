@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.ControlPlane.Transport.Local</PackageId>
+    <Title>Mule Control Plane Local Transport</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>In-process duplex transport connecting a Mule agent to the same Control Plane server model without network serialization.</Description>
+    <PackageTags>$(PackageTags);control-plane;transport;local;in-process</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mule.ControlPlane.Agent\Mule.ControlPlane.Agent.csproj" />
+    <ProjectReference Include="..\Mule.ControlPlane.Server\Mule.ControlPlane.Server.csproj" />
+  </ItemGroup>
+
+</Project>
