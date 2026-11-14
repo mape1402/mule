@@ -2,7 +2,7 @@ namespace Mule.ControlPlane.Agent;
 
 using System.Threading.Channels;
 
-internal sealed class ControlPlaneJournalSignal
+public sealed class ControlPlaneJournalSignal
 {
     private readonly Channel<bool> _channel = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
     {

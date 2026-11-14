@@ -53,8 +53,11 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
                 var events = await _journal.ReadPendingAsync(Math.Max(1, _options.BatchSize), cancellationToken);
                 if (events.Count > 0)
                 {
-                    var acknowledgement = await _transport.SendEventsAsync(_options.Identity, events, cancellationToken);
-                    await _journal.AcknowledgeAsync(acknowledgement, cancellationToken);
+                    foreach (var batch in events.GroupBy(item => item.Agent))
+                    {
+                        var acknowledgement = await _transport.SendEventsAsync(batch.Key, batch.ToArray(), cancellationToken);
+                        await _journal.AcknowledgeAsync(acknowledgement, cancellationToken);
+                    }
                     continue;
                 }
 
