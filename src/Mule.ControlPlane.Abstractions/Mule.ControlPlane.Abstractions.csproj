@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.ControlPlane.Abstractions</PackageId>
+    <Title>Mule Control Plane Abstractions</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Transport-neutral contracts, typed identifiers, event envelopes, commands, and extension points for Mule Control Plane.</Description>
+    <PackageTags>$(PackageTags);control-plane;contracts;monitoring;commands</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mule\Mule.csproj" />
+  </ItemGroup>
+
+</Project>
