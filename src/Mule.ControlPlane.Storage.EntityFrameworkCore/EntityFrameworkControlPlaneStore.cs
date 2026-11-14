@@ -419,31 +419,40 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
                 break;
             case ControlPlaneEventKind.ExecutionStarted:
                 projection.Status = DurableActionStatus.Locked;
+                projection.NextAttemptOnUtc = null;
                 break;
             case ControlPlaneEventKind.AttemptStarted:
                 projection.Status = DurableActionStatus.Locked;
                 projection.Attempts++;
+                projection.NextAttemptOnUtc = null;
                 break;
             case ControlPlaneEventKind.AttemptFailed:
-            case ControlPlaneEventKind.RetryScheduled:
                 projection.Status = DurableActionStatus.Pending;
                 projection.LastError = ReadError(envelope.Payload);
+                projection.NextAttemptOnUtc = ReadDateTimeOffset(envelope.Payload, "nextAttemptOnUtc");
+                break;
+            case ControlPlaneEventKind.RetryScheduled:
+                projection.Status = DurableActionStatus.Pending;
+                projection.NextAttemptOnUtc = ReadDateTimeOffset(envelope.Payload, "nextAttemptOnUtc");
                 break;
             case ControlPlaneEventKind.ActionCompleted:
             case ControlPlaneEventKind.ReplayCompleted:
                 projection.Status = DurableActionStatus.Completed;
                 projection.TerminalOnUtc = envelope.OccurredOnUtc;
                 projection.LastError = null;
+                projection.NextAttemptOnUtc = null;
                 break;
             case ControlPlaneEventKind.RetriesExhausted:
             case ControlPlaneEventKind.ReplayFailed:
                 projection.Status = DurableActionStatus.Failed;
                 projection.TerminalOnUtc = envelope.OccurredOnUtc;
                 projection.LastError = ReadError(envelope.Payload);
+                projection.NextAttemptOnUtc = null;
                 break;
             case ControlPlaneEventKind.ActionCancelled:
                 projection.Status = DurableActionStatus.Cancelled;
                 projection.TerminalOnUtc = envelope.OccurredOnUtc;
+                projection.NextAttemptOnUtc = null;
                 break;
         }
     }
@@ -455,6 +464,14 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         string environment,
         CancellationToken cancellationToken)
     {
+        if (envelope.Kind is not (ControlPlaneEventKind.ActionCreated
+            or ControlPlaneEventKind.ActionCompleted
+            or ControlPlaneEventKind.ReplayCompleted
+            or ControlPlaneEventKind.RetriesExhausted
+            or ControlPlaneEventKind.ReplayFailed
+            or ControlPlaneEventKind.ActionCancelled))
+            return;
+
         var value = envelope.OccurredOnUtc.UtcDateTime;
         var bucketOnUtc = new DateTimeOffset(value.Year, value.Month, value.Day, value.Hour, value.Minute, 0, TimeSpan.Zero);
         if (!cache.TryGetValue(bucketOnUtc, out var bucket))
@@ -614,6 +631,23 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         {
             using var document = JsonDocument.Parse(payload);
             return document.RootElement.TryGetProperty("error", out var error) ? error.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static DateTimeOffset? ReadDateTimeOffset(byte[] payload, string propertyName)
+    {
+        if (payload == null || payload.Length == 0) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            return document.RootElement.TryGetProperty(propertyName, out var value)
+                && value.TryGetDateTimeOffset(out var parsed)
+                ? parsed
+                : null;
         }
         catch (JsonException)
         {

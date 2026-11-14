@@ -44,8 +44,7 @@ internal sealed class EntityFrameworkControlPlaneJournal<TDbContext> : IControlP
         var entries = await db.Set<MuleLifecycleJournalEntry>()
             .AsNoTracking()
             .Where(x => x.ServiceId == _identity.ServiceId.Value && x.Environment == _identity.Environment.Value)
-            .OrderBy(x => x.OccurredOnUtc)
-            .ThenBy(x => x.Sequence)
+            .OrderBy(x => x.Sequence)
             .Take(Math.Max(1, batchSize))
             .ToListAsync(cancellationToken);
         return entries.Select(item => EntityFrameworkControlPlaneJournalMapper.ToEnvelope(item, _identity)).ToArray();
@@ -80,7 +79,7 @@ internal sealed class EntityFrameworkControlPlaneJournal<TDbContext> : IControlP
         return new ControlPlaneJournalState(
             Interlocked.Read(ref _lastAcknowledgedSequence),
             await query.CountAsync(cancellationToken),
-            await query.OrderBy(x => x.OccurredOnUtc).Select(x => (DateTimeOffset?)x.OccurredOnUtc).FirstOrDefaultAsync(cancellationToken));
+            await query.OrderBy(x => x.Sequence).Select(x => (DateTimeOffset?)x.OccurredOnUtc).FirstOrDefaultAsync(cancellationToken));
     }
 
     private static class InterlockedExtensions

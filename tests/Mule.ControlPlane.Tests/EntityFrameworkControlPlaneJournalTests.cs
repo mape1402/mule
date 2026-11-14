@@ -82,6 +82,30 @@ public sealed class EntityFrameworkControlPlaneJournalTests
     }
 
     [Fact]
+    public async Task JournalStateReadsTheOldestPendingEntryOnSqlite()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var provider = CreateProvider(options => options.UseSqlite(connection));
+        var createdOnUtc = DateTimeOffset.UtcNow.AddMinutes(-1);
+
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<JournalDbContext>();
+            await db.Database.EnsureCreatedAsync();
+            var action = Action();
+            action.CreatedOnUtc = createdOnUtc;
+            db.Add(action);
+            await db.SaveChangesAsync();
+        }
+
+        var state = await provider.GetRequiredService<IControlPlaneJournal>().GetStateAsync();
+
+        Assert.Equal(1, state.PendingEntries);
+        Assert.Equal(createdOnUtc.ToUnixTimeMilliseconds(), state.OldestPendingOnUtc?.ToUnixTimeMilliseconds());
+    }
+
+    [Fact]
     public async Task JournalCapturesRetryFailureCancellationAndReplayScheduling()
     {
         var databaseName = Guid.NewGuid().ToString();

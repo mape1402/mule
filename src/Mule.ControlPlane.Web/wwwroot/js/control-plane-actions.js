@@ -14,7 +14,9 @@
     });
     function dataSource() { return { getRows: async params => {
         const page = Math.floor(params.startRow/50)+1;
-        const query = new URLSearchParams({page,pageSize:50,search:root.querySelector('[data-search]').value,status:root.querySelector('[data-status]').value});
+        const query = new URLSearchParams({page,pageSize:50,search:root.querySelector('[data-search]').value});
+        const status = root.querySelector('[data-status]').value;
+        if (status) query.set('status', status);
         const response = await fetch(`${root.dataset.source}&${query}`); const data = await response.json();
         params.successCallback(data.items, data.totalCount);
     }}; }

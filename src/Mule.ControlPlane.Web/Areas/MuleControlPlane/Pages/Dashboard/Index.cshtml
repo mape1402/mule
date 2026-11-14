@@ -5,7 +5,7 @@
     ViewData["Title"] = "Dashboard";
     var metrics = new[] { ("pending", "Pending"), ("locked", "Executing"), ("completed", "Completed"), ("failed", "Failed"), ("cancelled", "Cancelled"), ("connectedInstances", "Connected") };
 }
-@section Head { <link rel="stylesheet" href="/_content/Mule.ControlPlane.Web/css/control-plane.css" asp-append-version="true" /> }
+@section Head { <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" /> }
 <main class="mcp-dashboard" data-mcp-dashboard data-source="@Url.Page(null, "Snapshot")">
     <header class="mcp-commandbar">
         <div><h1>Durable actions</h1><p>Operational state across registered Mule runtimes.</p></div>
@@ -27,6 +27,6 @@
     <script>window.MuleControlPlane = { hubPath: @Html.Raw(JsonSerializer.Serialize(Model.LiveHubPath)) };</script>
     <script src="https://cdn.jsdelivr.net/npm/@@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
-    <script src="/_content/Mule.ControlPlane.Web/js/control-plane-live.js" asp-append-version="true"></script>
-    <script src="/_content/Mule.ControlPlane.Web/js/control-plane-dashboard.js" asp-append-version="true"></script>
+    <script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-live.js" asp-append-version="true"></script>
+    <script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-dashboard.js" asp-append-version="true"></script>
 }
