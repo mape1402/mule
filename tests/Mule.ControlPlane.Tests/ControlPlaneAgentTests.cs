@@ -70,6 +70,7 @@ public sealed class ControlPlaneAgentTests
             using (var scope = host.Services.CreateScope())
                 scope.ServiceProvider.GetRequiredService<ControlPlaneDbContext>().Database.EnsureCreated();
             await host.StartAsync();
+            await Task.Delay(100);
             Ulid actionId;
             using (var scope = host.Services.CreateScope())
                 actionId = await scope.ServiceProvider.GetRequiredService<IMuleClient>().EnqueueAsync(key, new TestPayload("ready"));
@@ -122,6 +123,7 @@ public sealed class ControlPlaneAgentTests
             using (var scope = host.Services.CreateScope())
                 scope.ServiceProvider.GetRequiredService<ControlPlaneDbContext>().Database.EnsureCreated();
             await host.StartAsync();
+            await Task.Delay(100);
             Ulid actionId;
             using (var scope = host.Services.CreateScope())
                 actionId = await scope.ServiceProvider.GetRequiredService<IMuleClient>().EnqueueAsync(key, new TestPayload("cancel"));

@@ -1,0 +1,100 @@
+syntax = "proto3";
+
+option csharp_namespace = "Mule.ControlPlane.Transport.Grpc.Protocol";
+package mule.controlplane.v1;
+
+service ControlPlaneStream {
+  rpc Connect(stream AgentMessage) returns (stream ServerMessage);
+}
+
+message AgentIdentityMessage {
+  string service_id = 1;
+  string instance_id = 2;
+  string environment = 3;
+  string application_version = 4;
+  repeated string capabilities = 5;
+}
+
+message HelloMessage { AgentIdentityMessage agent = 1; }
+
+message EventMessage {
+  string event_id = 1;
+  int32 contract_version = 2;
+  AgentIdentityMessage agent = 3;
+  int64 sequence = 4;
+  int32 kind = 5;
+  string payload_type = 6;
+  int32 payload_version = 7;
+  bytes payload = 8;
+  int64 occurred_unix_ms = 9;
+  string action_id = 10;
+  string action_key = 11;
+  string lane = 12;
+  string correlation_id = 13;
+  map<string, string> metadata = 14;
+}
+
+message EventBatchMessage {
+  string batch_id = 1;
+  repeated EventMessage events = 2;
+}
+
+message EventAckMessage {
+  string batch_id = 1;
+  int64 contiguous_sequence = 2;
+  repeated string accepted_event_ids = 3;
+  repeated string rejected_event_ids = 4;
+}
+
+message HeartbeatMessage {
+  AgentIdentityMessage agent = 1;
+  int64 sent_unix_ms = 2;
+  int64 last_acknowledged_sequence = 3;
+  int32 pending_journal_entries = 4;
+  int64 oldest_journal_entry_unix_ms = 5;
+  bool has_oldest_journal_entry = 6;
+}
+
+message CommandMessage {
+  string command_id = 1;
+  int32 contract_version = 2;
+  int32 kind = 3;
+  string service_id = 4;
+  string environment = 5;
+  string target_instance_id = 6;
+  string payload_type = 7;
+  int32 payload_version = 8;
+  bytes payload = 9;
+  int64 created_unix_ms = 10;
+  int64 expires_unix_ms = 11;
+  bool has_expiration = 12;
+  string requested_by = 13;
+  string reason = 14;
+}
+
+message CommandResultMessage {
+  string command_id = 1;
+  int32 status = 2;
+  AgentIdentityMessage agent = 3;
+  int64 occurred_unix_ms = 4;
+  string error_code = 5;
+  string message = 6;
+  bytes payload = 7;
+}
+
+message AgentMessage {
+  oneof body {
+    HelloMessage hello = 1;
+    EventBatchMessage events = 2;
+    HeartbeatMessage heartbeat = 3;
+    CommandResultMessage command_result = 4;
+  }
+}
+
+message ServerMessage {
+  oneof body {
+    bool hello_ack = 1;
+    EventAckMessage event_ack = 2;
+    CommandMessage command = 3;
+  }
+}
