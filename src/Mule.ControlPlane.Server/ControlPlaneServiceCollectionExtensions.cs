@@ -14,6 +14,7 @@ public static class ControlPlaneServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configure);
 
         services.TryAddSingleton(TimeProvider.System);
+        services.AddOptions<MuleControlPlaneServerOptions>();
         services.TryAddSingleton<ControlPlaneCommandSignal>();
         services.TryAddSingleton<IControlPlanePayloadSanitizer, DefaultControlPlanePayloadSanitizer>();
         services.TryAddSingleton<IControlPlaneChangePublisher, NullControlPlaneChangePublisher>();

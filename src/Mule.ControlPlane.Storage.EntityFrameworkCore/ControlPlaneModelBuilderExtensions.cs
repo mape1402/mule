@@ -66,6 +66,8 @@ public static class ControlPlaneModelBuilderExtensions
         {
             entity.HasKey(x => x.CommandId);
             entity.Property(x => x.CommandId).HasConversion(ulid).HasMaxLength(26).ValueGeneratedNever();
+            entity.Property(x => x.ConcurrencyToken).HasConversion(ulid).HasMaxLength(26).IsConcurrencyToken().ValueGeneratedNever();
+            entity.Property(x => x.DispatchToken).HasConversion(ulid).HasMaxLength(26).ValueGeneratedNever();
             entity.Property(x => x.ServiceId).HasMaxLength(256).IsRequired();
             entity.Property(x => x.Environment).HasMaxLength(128).IsRequired();
             entity.Property(x => x.TargetInstanceId).HasMaxLength(256);

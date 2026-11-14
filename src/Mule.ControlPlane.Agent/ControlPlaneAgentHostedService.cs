@@ -193,7 +193,8 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
             Status = status,
             OccurredOnUtc = _timeProvider.GetUtcNow(),
             ErrorCode = errorCode,
-            Message = message
+            Message = message,
+            DispatchToken = command.DispatchToken
         };
         await _receipts.SaveAsync(result, cancellationToken);
         await _transport.SendCommandResultAsync(result, cancellationToken);
