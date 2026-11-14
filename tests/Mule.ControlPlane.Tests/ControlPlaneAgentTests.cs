@@ -116,6 +116,12 @@ public sealed class ControlPlaneAgentTests
                     options.JournalPath = Path.Combine(directory, "journal.jsonl");
                     options.DispatchInterval = TimeSpan.FromMilliseconds(20);
                 }, agent => agent.UseLocalTransport()));
+
+            // This scenario verifies command routing and cancellation while the action is pending.
+            var dispatcher = services.Single(descriptor =>
+                descriptor.ServiceType == typeof(IHostedService)
+                && descriptor.ImplementationType?.FullName == "Mule.Dispatching.MuleDispatcherHostedService");
+            services.Remove(dispatcher);
         }).Build();
 
         try
