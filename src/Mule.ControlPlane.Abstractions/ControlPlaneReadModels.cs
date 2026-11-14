@@ -54,6 +54,29 @@ public sealed record ControlPlaneActivityPoint(
     long Failed,
     long Cancelled);
 
+public sealed record ControlPlaneAgentSummary(
+    ServiceId ServiceId,
+    EnvironmentId Environment,
+    InstanceId InstanceId,
+    string ApplicationVersion,
+    DateTimeOffset LastSeenOnUtc,
+    long LastAcknowledgedSequence,
+    int PendingJournalEntries,
+    DateTimeOffset? OldestJournalEntryOnUtc);
+
+public sealed record ControlPlaneCommandSummary(
+    Ulid CommandId,
+    ControlPlaneCommandKind Kind,
+    ServiceId ServiceId,
+    EnvironmentId Environment,
+    InstanceId? TargetInstanceId,
+    ControlPlaneCommandStatus Status,
+    DateTimeOffset CreatedOnUtc,
+    DateTimeOffset? ResultOnUtc,
+    string RequestedBy,
+    string ErrorCode,
+    string Message);
+
 public interface IControlPlaneQueryService
 {
     ValueTask<ControlPlaneActionPage> GetActionsAsync(
@@ -71,5 +94,14 @@ public interface IControlPlaneQueryService
     ValueTask<ControlPlaneDashboardSnapshot> GetDashboardAsync(
         ServiceId? serviceId = null,
         EnvironmentId? environment = null,
+        CancellationToken cancellationToken = default);
+
+    ValueTask<IReadOnlyCollection<ControlPlaneAgentSummary>> GetAgentsAsync(
+        ServiceId? serviceId = null,
+        EnvironmentId? environment = null,
+        CancellationToken cancellationToken = default);
+
+    ValueTask<IReadOnlyCollection<ControlPlaneCommandSummary>> GetCommandsAsync(
+        int take = 100,
         CancellationToken cancellationToken = default);
 }
