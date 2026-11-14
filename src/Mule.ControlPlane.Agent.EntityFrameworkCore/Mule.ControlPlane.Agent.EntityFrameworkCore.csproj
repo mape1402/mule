@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.ControlPlane.Agent.EntityFrameworkCore</PackageId>
+    <Title>Mule Control Plane Agent Entity Framework Core Journal</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Atomic Entity Framework Core lifecycle journal for Mule Control Plane agents.</Description>
+    <PackageTags>$(PackageTags);control-plane;agent;entity-framework-core;outbox;atomic</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mule.ControlPlane.Agent\Mule.ControlPlane.Agent.csproj" />
+    <ProjectReference Include="..\Mule.EntityFrameworkCore\Mule.EntityFrameworkCore.csproj" />
+  </ItemGroup>
+
+</Project>

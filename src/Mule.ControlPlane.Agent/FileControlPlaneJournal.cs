@@ -76,9 +76,18 @@ public sealed class FileControlPlaneJournal : IControlPlaneJournal
         try
         {
             await EnsureLoadedAsync(cancellationToken);
-            if (acknowledgement.ContiguousSequence <= _acknowledged)
+            var confirmedIds = acknowledgement.AcceptedEventIds
+                .Concat(acknowledgement.RejectedEventIds)
+                .ToHashSet();
+            var confirmedSequence = _entries
+                .Where(x => confirmedIds.Contains(x.EventId))
+                .Select(x => x.Sequence)
+                .DefaultIfEmpty(0)
+                .Max();
+            var acknowledged = Math.Max(acknowledgement.ContiguousSequence, confirmedSequence);
+            if (acknowledged <= _acknowledged)
                 return;
-            _acknowledged = Math.Min(acknowledgement.ContiguousSequence, _nextSequence);
+            _acknowledged = Math.Min(acknowledged, _nextSequence);
             Directory.CreateDirectory(Path.GetDirectoryName(_checkpointPath)!);
             var temporary = _checkpointPath + ".tmp";
             await File.WriteAllTextAsync(temporary, _acknowledged.ToString(System.Globalization.CultureInfo.InvariantCulture), cancellationToken);

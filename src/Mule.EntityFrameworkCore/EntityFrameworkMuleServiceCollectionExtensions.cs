@@ -80,9 +80,12 @@ public static class EntityFrameworkMuleServiceCollectionExtensions
         services.Add(new ServiceDescriptor(serviceType, provider =>
         {
             var options = ResolveOptions<TDbContext>(descriptor, provider);
-            return new DbContextOptionsBuilder<TDbContext>(options)
-                .UseMuleModel(configure)
-                .Options;
+            var builder = new DbContextOptionsBuilder<TDbContext>(options)
+                .UseMuleModel(configure);
+            var interceptors = provider.GetServices<IMuleEntityFrameworkInterceptor>().ToArray();
+            if (interceptors.Length > 0)
+                builder.AddInterceptors(interceptors);
+            return builder.Options;
         }, descriptor.Lifetime));
 
         return services;
