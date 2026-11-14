@@ -256,6 +256,33 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         };
     }
 
+    public async ValueTask<IReadOnlyCollection<ControlPlaneAgentSummary>> GetAgentsAsync(
+        ServiceId? serviceId = null,
+        EnvironmentId? environment = null,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _db.Agents.AsNoTracking().AsQueryable();
+        if (serviceId is { } service) query = query.Where(x => x.ServiceId == service.Value);
+        if (environment is { } environmentId) query = query.Where(x => x.Environment == environmentId.Value);
+        var agents = await query.OrderByDescending(x => x.LastSeenOnUtc).ToListAsync(cancellationToken);
+        return agents.Select(x => new ControlPlaneAgentSummary(
+            ServiceId.From(x.ServiceId), EnvironmentId.From(x.Environment), InstanceId.From(x.InstanceId),
+            x.ApplicationVersion, x.LastSeenOnUtc, x.LastAcknowledgedSequence,
+            x.PendingJournalEntries, x.OldestJournalEntryOnUtc)).ToArray();
+    }
+
+    public async ValueTask<IReadOnlyCollection<ControlPlaneCommandSummary>> GetCommandsAsync(
+        int take = 100,
+        CancellationToken cancellationToken = default)
+    {
+        var commands = await _db.Commands.AsNoTracking().OrderByDescending(x => x.CreatedOnUtc)
+            .Take(Math.Clamp(take, 1, 500)).ToListAsync(cancellationToken);
+        return commands.Select(x => new ControlPlaneCommandSummary(
+            x.CommandId, x.Kind, ServiceId.From(x.ServiceId), EnvironmentId.From(x.Environment),
+            string.IsNullOrWhiteSpace(x.TargetInstanceId) ? null : InstanceId.From(x.TargetInstanceId),
+            x.Status, x.CreatedOnUtc, x.ResultOnUtc, x.RequestedBy, x.ErrorCode, x.ResultMessage)).ToArray();
+    }
+
     private async ValueTask UpsertAgentAsync(ControlPlaneHeartbeat heartbeat, CancellationToken cancellationToken)
     {
         var identity = heartbeat.Agent;

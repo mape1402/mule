@@ -1,0 +1,34 @@
+@page
+@using System.Text.Json
+@model Mule.ControlPlane.Web.Areas.MuleControlPlane.Pages.Actions.IndexModel
+@{ ViewData["Title"] = "Actions"; }
+@section Head {
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/styles/ag-grid.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/styles/ag-theme-quartz.css" />
+    <link rel="stylesheet" href="/_content/Mule.ControlPlane.Web/css/control-plane.css" asp-append-version="true" />
+}
+<main class="mcp-catalog" data-mcp-actions data-source="@Url.Page(null, "List")" data-events="@Url.Page(null, "Events")" data-cancel="@Url.Page(null, "Cancel")" data-replay="@Url.Page(null, "Replay")">
+    @Html.AntiForgeryToken()
+    <header class="mcp-commandbar"><div><h1>Actions</h1><p>Search, inspect, cancel, and replay durable work.</p></div></header>
+    <div class="mcp-grid-toolbar">
+        <label class="mcp-search"><span aria-hidden="true">&#128269;</span><input type="search" data-search placeholder="Search action, correlation, or ID" /></label>
+        <select data-status aria-label="Status"><option value="">All statuses</option>@foreach (var status in Enum.GetNames<DurableActionStatus>()) { <option value="@status">@status</option> }</select>
+        <button type="button" class="mcp-icon-button" data-refresh title="Refresh" aria-label="Refresh"><span aria-hidden="true">&#8635;</span></button>
+    </div>
+    <section class="mcp-action-workspace">
+        <div id="mcpActionsGrid" class="ag-theme-quartz mcp-grid" aria-label="Durable actions"></div>
+        <aside class="mcp-inspector" data-inspector hidden>
+            <header><div><span>Action details</span><strong data-inspector-id></strong></div><button type="button" class="mcp-icon-button" data-inspector-close aria-label="Close">&#10005;</button></header>
+            <dl data-inspector-data></dl>
+            <div class="mcp-inspector-actions"><button type="button" data-command="replay">Replay</button><button type="button" class="danger" data-command="cancel">Cancel</button></div>
+            <h2>Timeline</h2><ol class="mcp-timeline" data-events-list></ol>
+        </aside>
+    </section>
+</main>
+@section Scripts {
+    <script>window.MuleControlPlane = { hubPath: @Html.Raw(JsonSerializer.Serialize(Model.LiveHubPath)) };</script>
+    <script src="https://cdn.jsdelivr.net/npm/@@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/dist/ag-grid-community.min.js"></script>
+    <script src="/_content/Mule.ControlPlane.Web/js/control-plane-live.js" asp-append-version="true"></script>
+    <script src="/_content/Mule.ControlPlane.Web/js/control-plane-actions.js" asp-append-version="true"></script>
+}
