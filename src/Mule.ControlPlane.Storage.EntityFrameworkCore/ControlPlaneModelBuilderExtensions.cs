@@ -14,6 +14,12 @@ public static class ControlPlaneModelBuilderExtensions
         var options = new ControlPlaneEntityFrameworkOptions();
         configure?.Invoke(options);
         var ulid = new ValueConverter<Ulid, string>(value => value.ToString(), value => Ulid.Parse(value));
+        var timestamp = new ValueConverter<DateTimeOffset, long>(
+            value => value.ToUnixTimeMilliseconds(),
+            value => DateTimeOffset.FromUnixTimeMilliseconds(value));
+        var nullableTimestamp = new ValueConverter<DateTimeOffset?, long?>(
+            value => value.HasValue ? value.Value.ToUnixTimeMilliseconds() : null,
+            value => value.HasValue ? DateTimeOffset.FromUnixTimeMilliseconds(value.Value) : null);
 
         modelBuilder.Entity<ControlPlaneStoredEvent>(entity =>
         {
@@ -29,6 +35,7 @@ public static class ControlPlaneModelBuilderExtensions
             entity.Property(x => x.ActionKey).HasMaxLength(256);
             entity.Property(x => x.Lane).HasMaxLength(128);
             entity.Property(x => x.CorrelationId).HasMaxLength(128);
+            entity.Property(x => x.OccurredOnUtc).HasConversion(timestamp);
             entity.HasIndex(x => new { x.ServiceId, x.Environment, x.InstanceId, x.Sequence }).IsUnique();
             entity.HasIndex(x => new { x.ServiceId, x.Environment, x.ActionId, x.OccurredOnUtc });
             entity.HasIndex(x => x.OccurredOnUtc);
@@ -45,6 +52,10 @@ public static class ControlPlaneModelBuilderExtensions
             entity.Property(x => x.ActionKey).HasMaxLength(256).IsRequired();
             entity.Property(x => x.Lane).HasMaxLength(128);
             entity.Property(x => x.CorrelationId).HasMaxLength(128);
+            entity.Property(x => x.CreatedOnUtc).HasConversion(timestamp);
+            entity.Property(x => x.UpdatedOnUtc).HasConversion(timestamp);
+            entity.Property(x => x.NextAttemptOnUtc).HasConversion(nullableTimestamp);
+            entity.Property(x => x.TerminalOnUtc).HasConversion(nullableTimestamp);
             entity.HasIndex(x => new { x.ServiceId, x.Environment, x.Status, x.UpdatedOnUtc });
             entity.HasIndex(x => new { x.ServiceId, x.Environment, x.Lane, x.Status });
             entity.HasIndex(x => new { x.ServiceId, x.Environment, x.ActionKey, x.Status });
@@ -58,6 +69,8 @@ public static class ControlPlaneModelBuilderExtensions
             entity.Property(x => x.Environment).HasMaxLength(128);
             entity.Property(x => x.InstanceId).HasMaxLength(256);
             entity.Property(x => x.ApplicationVersion).HasMaxLength(128);
+            entity.Property(x => x.LastSeenOnUtc).HasConversion(timestamp);
+            entity.Property(x => x.OldestJournalEntryOnUtc).HasConversion(nullableTimestamp);
             entity.HasIndex(x => x.LastSeenOnUtc);
             options.ConfigureAgents?.Invoke(entity);
         });
@@ -76,6 +89,11 @@ public static class ControlPlaneModelBuilderExtensions
             entity.Property(x => x.Payload).IsRequired();
             entity.Property(x => x.RequestedBy).HasMaxLength(256);
             entity.Property(x => x.ErrorCode).HasMaxLength(128);
+            entity.Property(x => x.CreatedOnUtc).HasConversion(timestamp);
+            entity.Property(x => x.ExpiresOnUtc).HasConversion(nullableTimestamp);
+            entity.Property(x => x.DispatchedOnUtc).HasConversion(nullableTimestamp);
+            entity.Property(x => x.LeaseExpiresOnUtc).HasConversion(nullableTimestamp);
+            entity.Property(x => x.ResultOnUtc).HasConversion(nullableTimestamp);
             entity.HasIndex(x => new { x.ServiceId, x.Environment, x.Status, x.CreatedOnUtc });
             options.ConfigureCommands?.Invoke(entity);
         });
@@ -85,6 +103,7 @@ public static class ControlPlaneModelBuilderExtensions
             entity.HasKey(x => new { x.ServiceId, x.Environment, x.BucketOnUtc });
             entity.Property(x => x.ServiceId).HasMaxLength(256);
             entity.Property(x => x.Environment).HasMaxLength(128);
+            entity.Property(x => x.BucketOnUtc).HasConversion(timestamp);
             options.ConfigureActivity?.Invoke(entity);
         });
 

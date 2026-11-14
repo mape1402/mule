@@ -29,6 +29,7 @@ public sealed partial class ControlPlaneWebTests
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Contains("Mule Operations", html);
             Assert.Contains("zoorce", html, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("/_content/Mule.DurableActions.ControlPlane.Web/", html);
         }
     }
 
