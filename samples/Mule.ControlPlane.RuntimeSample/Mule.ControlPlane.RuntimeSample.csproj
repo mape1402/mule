@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.18" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.12" />
+    <ProjectReference Include="..\..\src\Mule.EntityFrameworkCore\Mule.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ControlPlane.Agent\Mule.ControlPlane.Agent.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ControlPlane.Agent.EntityFrameworkCore\Mule.ControlPlane.Agent.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ControlPlane.Transport.Grpc\Mule.ControlPlane.Transport.Grpc.csproj" />
+  </ItemGroup>
+
+</Project>

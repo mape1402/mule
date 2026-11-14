@@ -5,7 +5,7 @@
 @section Head {
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/styles/ag-grid.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/styles/ag-theme-quartz.css" />
-    <link rel="stylesheet" href="/_content/Mule.ControlPlane.Web/css/control-plane.css" asp-append-version="true" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" />
 }
 <main class="mcp-catalog" data-mcp-actions data-source="@Url.Page(null, "List")" data-events="@Url.Page(null, "Events")" data-cancel="@Url.Page(null, "Cancel")" data-replay="@Url.Page(null, "Replay")">
     @Html.AntiForgeryToken()
@@ -29,6 +29,6 @@
     <script>window.MuleControlPlane = { hubPath: @Html.Raw(JsonSerializer.Serialize(Model.LiveHubPath)) };</script>
     <script src="https://cdn.jsdelivr.net/npm/@@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/dist/ag-grid-community.min.js"></script>
-    <script src="/_content/Mule.ControlPlane.Web/js/control-plane-live.js" asp-append-version="true"></script>
-    <script src="/_content/Mule.ControlPlane.Web/js/control-plane-actions.js" asp-append-version="true"></script>
+    <script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-live.js" asp-append-version="true"></script>
+    <script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-actions.js" asp-append-version="true"></script>
 }
