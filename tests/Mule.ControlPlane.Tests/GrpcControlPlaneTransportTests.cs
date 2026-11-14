@@ -67,10 +67,19 @@ public sealed class GrpcControlPlaneTransportTests
 
         var acknowledgement = await transport.SendEventsAsync(identity, [envelope]);
         Assert.Equal(1, acknowledgement.ContiguousSequence);
+        await transport.SendHeartbeatAsync(new ControlPlaneHeartbeat
+        {
+            Agent = identity,
+            SentOnUtc = DateTimeOffset.UtcNow,
+            PendingJournalEntries = 3,
+            OldestJournalEntryOnUtc = DateTimeOffset.UtcNow.AddMinutes(-1)
+        });
         using (var scope = server.Services.CreateScope())
         {
             var action = await scope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>().GetActionAsync(actionId);
             Assert.Equal(DurableActionStatus.Pending, action.Status);
+            var agent = Assert.Single(await scope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>().GetAgentsAsync());
+            Assert.Equal(3, agent.PendingJournalEntries);
         }
 
         var command = new ControlPlaneCommandEnvelope

@@ -92,13 +92,24 @@ jobs:
         run: dotnet test "$DOTNET_TARGET" --no-build --configuration "$CONFIGURATION" --verbosity normal
 
       - name: Collect coverage
-        run: >
-          dotnet test "$DOTNET_TARGET"
-          --no-build
-          --configuration "$CONFIGURATION"
-          --framework net8.0
-          --collect:"XPlat Code Coverage"
-          --results-directory "$COVERAGE_OUTPUT"
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          while IFS= read -r project; do
+            framework="net8.0"
+            if [[ "$project" == *"Mule.ControlPlane.Web.Tests"* ]]; then
+              framework="net10.0"
+            fi
+
+            dotnet test "$project" \
+              --no-build \
+              --configuration "$CONFIGURATION" \
+              --framework "$framework" \
+              --collect:"XPlat Code Coverage" \
+              --settings coverlet.runsettings \
+              --results-directory "$COVERAGE_OUTPUT"
+          done < <(find tests -name '*.csproj' -type f | sort)
 
       - name: Enforce coverage
         shell: bash
