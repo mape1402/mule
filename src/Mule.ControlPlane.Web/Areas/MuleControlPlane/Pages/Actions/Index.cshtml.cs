@@ -1,0 +1,122 @@
+namespace Mule.ControlPlane.Web.Areas.MuleControlPlane.Pages.Actions;
+
+using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Extensions.Options;
+
+public sealed class IndexModel : PageModel
+{
+    private readonly IControlPlaneQueryService _queries;
+    private readonly IControlPlaneCommandService _commands;
+    private readonly MuleControlPlaneWebOptions _options;
+    private readonly IAuthorizationService _authorization;
+
+    public IndexModel(
+        IControlPlaneQueryService queries,
+        IControlPlaneCommandService commands,
+        IOptions<MuleControlPlaneWebOptions> options,
+        IAuthorizationService authorization)
+    {
+        _queries = queries;
+        _commands = commands;
+        _options = options.Value;
+        _authorization = authorization;
+    }
+
+    public string LiveHubPath => $"/{_options.RoutePrefix.Trim('/')}/live";
+    public string ExecutePolicy => _options.ExecutePolicy;
+
+    public void OnGet() { }
+
+    public async Task<IActionResult> OnGetListAsync(
+        int page = 1,
+        int pageSize = 50,
+        string search = null,
+        string status = null,
+        string lane = null,
+        string actionKey = null,
+        CancellationToken cancellationToken = default)
+    {
+        DurableActionStatus? parsed = null;
+        if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<DurableActionStatus>(status, true, out var value)) parsed = value;
+        var result = await _queries.GetActionsAsync(new ControlPlaneActionQuery(page, pageSize, search, parsed, lane, actionKey), cancellationToken);
+        return new JsonResult(new
+        {
+            Items = result.Items.Select(ToJson),
+            result.TotalCount,
+            result.Page,
+            result.PageSize
+        });
+    }
+
+    public async Task<IActionResult> OnGetEventsAsync(string actionId, CancellationToken cancellationToken = default)
+    {
+        if (!Ulid.TryParse(actionId, out var id)) return BadRequest("The action ID is invalid.");
+        var events = await _queries.GetActionEventsAsync(id, cancellationToken);
+        return new JsonResult(events.Select(item => new
+        {
+            EventId = item.EventId.ToString(),
+            item.Sequence,
+            Kind = item.Kind.ToString(),
+            ActionId = item.ActionId.ToString(),
+            ServiceId = item.Agent.ServiceId.Value,
+            Environment = item.Agent.Environment.Value,
+            InstanceId = item.Agent.InstanceId.Value,
+            OccurredOnUtc = item.OccurredOnUtc,
+            PayloadType = item.PayloadType.Value
+        }));
+    }
+
+    public async Task<IActionResult> OnPostCancelAsync([FromBody] ActionCommandRequest request, CancellationToken cancellationToken = default)
+    {
+        if (!await CanExecuteAsync()) return Forbid();
+        if (!Ulid.TryParse(request.ActionId, out var actionId)) return BadRequest("The action ID is invalid.");
+        var command = CreateCommand(request, ControlPlaneCommandKind.CancelAction,
+            ContractType.From("mule.cancel-action.v1"), JsonSerializer.SerializeToUtf8Bytes(new CancelActionCommand(actionId)));
+        return new JsonResult(await _commands.ScheduleAsync(command, cancellationToken));
+    }
+
+    public async Task<IActionResult> OnPostReplayAsync([FromBody] ActionCommandRequest request, CancellationToken cancellationToken = default)
+    {
+        if (!await CanExecuteAsync()) return Forbid();
+        if (!Ulid.TryParse(request.ActionId, out var actionId)) return BadRequest("The action ID is invalid.");
+        var requestId = Ulid.NewUlid();
+        var payload = new ReplayActionCommand(actionId, requestId, User.Identity?.Name ?? "control-plane", request.Reason);
+        var command = CreateCommand(request, ControlPlaneCommandKind.ReplayAction,
+            ContractType.From("mule.replay-action.v1"), JsonSerializer.SerializeToUtf8Bytes(payload));
+        return new JsonResult(await _commands.ScheduleAsync(command, cancellationToken));
+    }
+
+    private ControlPlaneCommandEnvelope CreateCommand(ActionCommandRequest request, ControlPlaneCommandKind kind, ContractType payloadType, byte[] payload)
+        => new()
+        {
+            CommandId = Ulid.NewUlid(), Kind = kind,
+            ServiceId = ServiceId.From(request.ServiceId), Environment = EnvironmentId.From(request.Environment),
+            PayloadType = payloadType, Payload = payload, CreatedOnUtc = DateTimeOffset.UtcNow,
+            RequestedBy = User.Identity?.Name ?? "control-plane", Reason = request.Reason
+        };
+
+    private async ValueTask<bool> CanExecuteAsync()
+        => !_options.RequireAuthorization || (await _authorization.AuthorizeAsync(User, _options.ExecutePolicy)).Succeeded;
+
+    private static object ToJson(ControlPlaneActionSummary item) => new
+    {
+        ActionId = item.ActionId.ToString(),
+        ServiceId = item.ServiceId.Value,
+        Environment = item.Environment.Value,
+        ActionKey = item.ActionKey.Value,
+        item.Lane,
+        item.CorrelationId,
+        Status = item.Status.ToString(),
+        item.Attempts,
+        item.LastError,
+        item.CreatedOnUtc,
+        item.UpdatedOnUtc,
+        item.NextAttemptOnUtc,
+        item.TerminalOnUtc
+    };
+
+    public sealed record ActionCommandRequest(string ActionId, string ServiceId, string Environment, string Reason);
+}
