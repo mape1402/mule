@@ -1,0 +1,88 @@
+namespace Mule.ControlPlane.Transport.Grpc;
+
+using global::Grpc.Core;
+using Mule.ControlPlane.Transport.Grpc.Protocol;
+
+internal sealed class ControlPlaneGrpcService : ControlPlaneStream.ControlPlaneStreamBase
+{
+    private readonly IControlPlaneIngestion _ingestion;
+    private readonly IControlPlaneCommandSource _commands;
+
+    public ControlPlaneGrpcService(IControlPlaneIngestion ingestion, IControlPlaneCommandSource commands)
+    {
+        _ingestion = ingestion;
+        _commands = commands;
+    }
+
+    public override async Task Connect(
+        IAsyncStreamReader<AgentMessage> requestStream,
+        IServerStreamWriter<ServerMessage> responseStream,
+        ServerCallContext context)
+    {
+        if (!await requestStream.MoveNext(context.CancellationToken) || requestStream.Current.Hello?.Agent == null)
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "The first message must identify the agent."));
+        var identity = GrpcControlPlaneMapper.ToModel(requestStream.Current.Hello.Agent);
+        var writeGate = new SemaphoreSlim(1, 1);
+        await WriteAsync(responseStream, writeGate, new ServerMessage { HelloAck = true }, context.CancellationToken);
+        var receive = ReceiveAsync(identity, requestStream, responseStream, writeGate, context.CancellationToken);
+        var dispatch = DispatchCommandsAsync(identity, responseStream, writeGate, context.CancellationToken);
+        await Task.WhenAny(receive, dispatch);
+    }
+
+    private async Task ReceiveAsync(
+        ControlPlaneAgentIdentity identity,
+        IAsyncStreamReader<AgentMessage> requests,
+        IServerStreamWriter<ServerMessage> responses,
+        SemaphoreSlim writeGate,
+        CancellationToken cancellationToken)
+    {
+        while (await requests.MoveNext(cancellationToken))
+        {
+            var message = requests.Current;
+            if (message.Events != null)
+            {
+                var acknowledgement = await _ingestion.IngestAsync(
+                    identity,
+                    message.Events.Events.Select(GrpcControlPlaneMapper.ToModel).ToArray(),
+                    cancellationToken);
+                var result = new EventAckMessage
+                {
+                    BatchId = message.Events.BatchId,
+                    ContiguousSequence = acknowledgement.ContiguousSequence
+                };
+                result.AcceptedEventIds.AddRange(acknowledgement.AcceptedEventIds.Select(x => x.ToString()));
+                result.RejectedEventIds.AddRange(acknowledgement.RejectedEventIds.Select(x => x.ToString()));
+                await WriteAsync(responses, writeGate, new ServerMessage { EventAck = result }, cancellationToken);
+            }
+            else if (message.Heartbeat != null)
+            {
+                await _ingestion.RecordHeartbeatAsync(GrpcControlPlaneMapper.ToModel(message.Heartbeat), cancellationToken);
+            }
+            else if (message.CommandResult != null)
+            {
+                await _ingestion.RecordCommandResultAsync(GrpcControlPlaneMapper.ToModel(message.CommandResult), cancellationToken);
+            }
+        }
+    }
+
+    private async Task DispatchCommandsAsync(
+        ControlPlaneAgentIdentity identity,
+        IServerStreamWriter<ServerMessage> responses,
+        SemaphoreSlim writeGate,
+        CancellationToken cancellationToken)
+    {
+        await foreach (var command in _commands.ReadAsync(identity, cancellationToken))
+            await WriteAsync(responses, writeGate, new ServerMessage { Command = GrpcControlPlaneMapper.ToMessage(command) }, cancellationToken);
+    }
+
+    private static async ValueTask WriteAsync(
+        IServerStreamWriter<ServerMessage> stream,
+        SemaphoreSlim gate,
+        ServerMessage message,
+        CancellationToken cancellationToken)
+    {
+        await gate.WaitAsync(cancellationToken);
+        try { await stream.WriteAsync(message, cancellationToken); }
+        finally { gate.Release(); }
+    }
+}
