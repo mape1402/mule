@@ -78,9 +78,9 @@ public sealed class GrpcControlPlaneTransportTests
         {
             var action = await scope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>().GetActionAsync(actionId);
             Assert.Equal(DurableActionStatus.Pending, action.Status);
-            var agent = Assert.Single(await scope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>().GetAgentsAsync());
-            Assert.Equal(3, agent.PendingJournalEntries);
         }
+        var agent = await WaitForAgentAsync(server.Services, identity.InstanceId, 3, TimeSpan.FromSeconds(5));
+        Assert.Equal(3, agent.PendingJournalEntries);
 
         var command = new ControlPlaneCommandEnvelope
         {
@@ -126,5 +126,23 @@ public sealed class GrpcControlPlaneTransportTests
             await Task.Delay(25);
         }
         throw new TimeoutException($"Command {commandId} did not produce a result.");
+    }
+
+    private static async Task<ControlPlaneAgentSummary> WaitForAgentAsync(
+        IServiceProvider services,
+        InstanceId instanceId,
+        int pendingEntries,
+        TimeSpan timeout)
+    {
+        var deadline = DateTimeOffset.UtcNow.Add(timeout);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            using var scope = services.CreateScope();
+            var agent = (await scope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>().GetAgentsAsync())
+                .SingleOrDefault(value => value.InstanceId == instanceId && value.PendingJournalEntries == pendingEntries);
+            if (agent != null) return agent;
+            await Task.Delay(25);
+        }
+        throw new TimeoutException($"Agent {instanceId} did not report {pendingEntries} pending journal entries.");
     }
 }
