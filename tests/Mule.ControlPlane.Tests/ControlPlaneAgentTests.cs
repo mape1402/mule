@@ -155,6 +155,55 @@ public sealed class ControlPlaneAgentTests
         }
     }
 
+    [Fact]
+    public async Task LocalAgentExecutesARegisteredCustomCommandHandler()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "mule-control-plane-tests", Guid.NewGuid().ToString());
+        var databaseName = Guid.NewGuid().ToString();
+        var identity = Identity();
+        using var host = new HostBuilder().ConfigureServices(services =>
+        {
+            services.AddMuleControlPlane(controlPlane => controlPlane.UseEntityFrameworkCore(
+                options => options.UseInMemoryDatabase(databaseName)));
+            services.AddSingleton<CustomCommandRecorder>();
+            services.AddMule(mule => mule.UseInMemory().UseControlPlaneAgent(options =>
+            {
+                options.Identity = identity;
+                options.JournalPath = Path.Combine(directory, "journal.jsonl");
+                options.DispatchInterval = TimeSpan.FromMilliseconds(20);
+            }, agent => agent.UseLocalTransport().AddCommandHandler<CustomCommandHandler>()));
+        }).Build();
+
+        try
+        {
+            using (var scope = host.Services.CreateScope())
+                scope.ServiceProvider.GetRequiredService<ControlPlaneDbContext>().Database.EnsureCreated();
+            await host.StartAsync();
+            var command = new ControlPlaneCommandEnvelope
+            {
+                CommandId = Ulid.NewUlid(),
+                Kind = (ControlPlaneCommandKind)42,
+                ServiceId = identity.ServiceId,
+                Environment = identity.Environment,
+                PayloadType = ContractType.From("sample.refresh-cache.v1"),
+                Payload = "refresh"u8.ToArray(),
+                CreatedOnUtc = DateTimeOffset.UtcNow
+            };
+            using (var scope = host.Services.CreateScope())
+                await scope.ServiceProvider.GetRequiredService<IControlPlaneCommandService>().ScheduleAsync(command);
+
+            var result = await WaitForCommandAsync(host.Services, command.CommandId, TimeSpan.FromSeconds(10));
+            Assert.Equal(ControlPlaneCommandStatus.Completed, result.Status);
+            Assert.Equal("custom command completed", result.Message);
+            Assert.Equal(1, host.Services.GetRequiredService<CustomCommandRecorder>().Executions);
+        }
+        finally
+        {
+            await host.StopAsync();
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
     private static async Task<ControlPlaneActionSummary> WaitForActionAsync(
         IServiceProvider services,
         Ulid actionId,
@@ -212,6 +261,24 @@ public sealed class ControlPlaneAgentTests
         {
             Assert.False(string.IsNullOrWhiteSpace(context.Payload.Value));
             return ValueTask.CompletedTask;
+        }
+    }
+
+    public sealed class CustomCommandRecorder
+    {
+        public int Executions;
+    }
+
+    public sealed class CustomCommandHandler(CustomCommandRecorder recorder) : IControlPlaneCommandHandler
+    {
+        public ControlPlaneCommandKind Kind => (ControlPlaneCommandKind)42;
+
+        public ValueTask<ControlPlaneCommandExecutionResult> ExecuteAsync(
+            ControlPlaneCommandEnvelope command,
+            CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref recorder.Executions);
+            return ValueTask.FromResult(ControlPlaneCommandExecutionResult.Completed("custom command completed"));
         }
     }
 }
