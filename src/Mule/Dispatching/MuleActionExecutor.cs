@@ -5,16 +5,16 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Mule.Diagnostics;
+using Mule.Lifecycle;
 
 internal sealed class MuleActionExecutor : IMuleActionExecutor
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly MuleSchedulerSignal _schedulerSignal;
-    private readonly TimeProvider _timeProvider;
     private readonly MuleSettings _settings;
     private readonly MuleRuntimeMetrics _metrics;
     private readonly ILogger<MuleActionExecutor> _logger;
-    private readonly IMulePendingWorkNotifier _pendingWorkNotifier;
+    private readonly IMuleLifecycleObserver _lifecycle;
     private readonly object _gate = new();
     private readonly Dictionary<string, LaneExecutor> _lanes = new(StringComparer.OrdinalIgnoreCase);
     private CancellationToken _stoppingToken;
@@ -25,16 +25,14 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
         IOptions<MuleSettings> settings,
         MuleRuntimeMetrics metrics,
         ILogger<MuleActionExecutor> logger,
-        TimeProvider timeProvider = null,
-        IMulePendingWorkNotifier pendingWorkNotifier = null)
+        IMuleLifecycleObserver lifecycle = null)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _schedulerSignal = schedulerSignal ?? throw new ArgumentNullException(nameof(schedulerSignal));
         _settings = settings?.Value ?? throw new ArgumentNullException(nameof(settings));
         _metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _timeProvider = timeProvider ?? TimeProvider.System;
-        _pendingWorkNotifier = pendingWorkNotifier ?? new NoopMulePendingWorkNotifier();
+        _lifecycle = lifecycle ?? new NullMuleLifecycleObserver();
     }
 
     public IReadOnlyCollection<Task> Start(CancellationToken stoppingToken)
@@ -68,12 +66,6 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
         await EnqueueRangeAsync([action], cancellationToken);
     }
 
-    internal ValueTask EnqueueAsync(
-        DurableAction action,
-        MuleExecutionKeyCoordinator.MuleExecutionKeyLease executionKeyLease,
-        CancellationToken cancellationToken = default)
-        => EnqueueCoreAsync(action, executionKeyLease, cancellationToken);
-
     public async ValueTask EnqueueRangeAsync(IReadOnlyCollection<DurableAction> actions, CancellationToken cancellationToken = default)
     {
         if (actions == null)
@@ -84,14 +76,11 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
             if (action == null)
                 throw new ArgumentException("Action collection cannot contain null values.", nameof(actions));
 
-            await EnqueueCoreAsync(action, null, cancellationToken);
+            await EnqueueCoreAsync(action, cancellationToken);
         }
     }
 
-    private async ValueTask EnqueueCoreAsync(
-        DurableAction action,
-        MuleExecutionKeyCoordinator.MuleExecutionKeyLease executionKeyLease,
-        CancellationToken cancellationToken)
+    private async ValueTask EnqueueCoreAsync(DurableAction action, CancellationToken cancellationToken)
     {
         var lane = NormalizeLane(action.Lane);
         var executor = GetLaneExecutor(lane);
@@ -101,16 +90,15 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
 
         try
         {
-            if (!writer.TryWrite(new ExecutionItem(action, queuedOnUtc, executionKeyLease)))
+            if (!writer.TryWrite(new ExecutionItem(action, queuedOnUtc)))
             {
                 _metrics.RecordExecutorSaturation(lane);
-                await writer.WriteAsync(new ExecutionItem(action, queuedOnUtc, executionKeyLease), cancellationToken);
+                await writer.WriteAsync(new ExecutionItem(action, queuedOnUtc), cancellationToken);
             }
         }
         catch
         {
             _metrics.RecordWaitingExecutionCanceled(lane);
-            executionKeyLease?.Dispose();
             throw;
         }
     }
@@ -166,10 +154,9 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
         while (!cancellationToken.IsCancellationRequested)
         {
             var executing = false;
-            ExecutionItem item = null;
             try
             {
-                item = await channel.Reader.ReadAsync(cancellationToken);
+                var item = await channel.Reader.ReadAsync(cancellationToken);
                 executing = true;
                 _metrics.RecordExecutionStarted(lane, item.QueuedOnUtc, DateTimeOffset.UtcNow);
                 await ExecuteActionAsync(item.Action, cancellationToken);
@@ -186,7 +173,6 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
             {
                 if (executing)
                     _metrics.RecordExecutionStopped(lane);
-                item?.ExecutionKeyLease?.Dispose();
             }
         }
     }
@@ -198,149 +184,78 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
         var registry = scope.ServiceProvider.GetRequiredService<MuleActionRegistry>();
         DateTimeOffset? nextAttemptOnUtc = null;
         DateTimeOffset? completedOnUtc = null;
-        DateTimeOffset? deferredUntilUtc = null;
-        MuleActionDeferral deferral;
+        string failureError = null;
 
         try
         {
+            var startedOnUtc = DateTimeOffset.UtcNow;
+            await NotifyAsync(MuleLifecycleEventKind.ExecutionStarted, action, startedOnUtc, null, cancellationToken);
+            await NotifyAsync(MuleLifecycleEventKind.AttemptStarted, action, startedOnUtc, new { Attempt = action.Attempts + 1 }, cancellationToken);
             if (!registry.TryGetHandler(action.Key, out var handler))
                 throw new InvalidOperationException($"No Mule handler is registered for action key '{action.Key}'.");
 
-            deferral = await handler.ExecuteAsync(action, scope.ServiceProvider, cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
+            await handler.ExecuteAsync(action, scope.ServiceProvider, cancellationToken);
+            completedOnUtc = DateTimeOffset.UtcNow;
+            await storage.MarkCompletedAsync(action.Id, completedOnUtc.Value, cancellationToken);
+            _metrics.RecordCompleted(action.Lane, action.Key, completedOnUtc.Value);
         }
         catch (Exception ex)
         {
+            failureError = ex.ToString();
             var nextAttempt = action.Attempts + 1;
             var retryPolicy = GetRetryPolicy(action.Lane);
-            var now = _timeProvider.GetUtcNow();
             nextAttemptOnUtc = nextAttempt >= retryPolicy.MaxAttempts
                 ? null
-                : now.Add(retryPolicy.GetDelay(nextAttempt));
+                : DateTimeOffset.UtcNow.Add(retryPolicy.GetDelay(nextAttempt));
 
-            var applied = true;
-            if (storage is IMuleExecutionStorage executionStorage)
-            {
-                var outcome = await executionStorage.FailClaimAsync(
-                    action.Id,
-                    action.ConcurrencyToken,
-                    ex.ToString(),
-                    now,
-                    nextAttemptOnUtc,
-                    cancellationToken);
-                applied = outcome == MuleActionTransitionOutcome.Applied;
-                if (!applied)
-                    _logger.LogWarning(
-                        "Mule action {MuleActionId} with claim {MuleClaimToken} lost its claim before failure persistence.",
-                        action.Id,
-                        action.ConcurrencyToken);
-            }
-            else
-            {
-                await storage.MarkFailedAsync(action.Id, ex.ToString(), now, nextAttemptOnUtc, cancellationToken);
-                await storage.SaveChangesAsync(cancellationToken);
-            }
-
-            if (applied && nextAttemptOnUtc == null)
+            await storage.MarkFailedAsync(action.Id, ex.ToString(), DateTimeOffset.UtcNow, nextAttemptOnUtc, cancellationToken);
+            if (nextAttemptOnUtc == null)
                 _metrics.RecordFailed(action.Lane, action.Key);
-            _logger.LogError(
-                ex,
-                "Mule action {MuleActionId} with claim {MuleClaimToken} failed in lane {MuleLane}.",
-                action.Id,
-                action.ConcurrencyToken,
-                action.Lane);
-
-            if (applied && nextAttemptOnUtc != null)
-            {
-                if (_settings.RecoveryMode == MuleRecoveryMode.Scheduled)
-                    _schedulerSignal.SignalRecoveryAt(nextAttemptOnUtc.Value);
-                TryNotifyPendingWork(new MulePendingWork(
-                    action.Id,
-                    action.Lane,
-                    nextAttemptOnUtc.Value,
-                    MulePendingWorkReason.Retry));
-            }
-
-            return;
+            _logger.LogError(ex, "Mule action {MuleActionId} failed.", action.Id);
         }
 
-        if (deferral != null)
-        {
-            var now = _timeProvider.GetUtcNow();
-            deferredUntilUtc = NormalizeDeferral(deferral.NotBeforeUtc, now);
-            var executionStorage = RequireExecutionStorage(storage);
-            var outcome = await executionStorage.DeferClaimAsync(
-                action.Id,
-                action.ConcurrencyToken,
-                now,
-                deferredUntilUtc.Value,
-                deferral.Reason,
-                cancellationToken);
-            if (outcome == MuleActionTransitionOutcome.Applied)
-            {
-                _metrics.RecordDeferred(action.Lane, deferral.Reason);
-                _logger.LogDebug(
-                    "Deferred Mule action {MuleActionId} with claim {MuleClaimToken} in lane {MuleLane} until {MuleNotBeforeUtc} for {MuleDeferralReason}.",
-                    action.Id,
-                    action.ConcurrencyToken,
-                    action.Lane,
-                    deferredUntilUtc,
-                    deferral.Reason.Value);
-                TryNotifyPendingWork(new MulePendingWork(
-                    action.Id,
-                    action.Lane,
-                    deferredUntilUtc.Value,
-                    MulePendingWorkReason.Deferred));
-            }
-            else
-            {
-                deferredUntilUtc = null;
-                _logger.LogWarning(
-                    "Mule action {MuleActionId} with claim {MuleClaimToken} lost its claim before deferral ({MuleTransitionOutcome}).",
-                    action.Id,
-                    action.ConcurrencyToken,
-                    outcome);
-            }
-        }
-        else
-        {
-            completedOnUtc = _timeProvider.GetUtcNow();
-            if (storage is IMuleExecutionStorage executionStorage)
-            {
-                var outcome = await executionStorage.CompleteClaimAsync(
-                    action.Id,
-                    action.ConcurrencyToken,
-                    completedOnUtc.Value,
-                    cancellationToken);
-                if (outcome != MuleActionTransitionOutcome.Applied)
-                {
-                    completedOnUtc = null;
-                    _logger.LogWarning(
-                        "Mule action {MuleActionId} with claim {MuleClaimToken} lost its claim before completion ({MuleTransitionOutcome}).",
-                        action.Id,
-                        action.ConcurrencyToken,
-                        outcome);
-                }
-            }
-            else
-            {
-                await storage.MarkCompletedAsync(action.Id, completedOnUtc.Value, cancellationToken);
-                await storage.SaveChangesAsync(cancellationToken);
-            }
+        await storage.SaveChangesAsync(cancellationToken);
 
-            if (completedOnUtc != null)
-                _metrics.RecordCompleted(action.Lane, action.Key, completedOnUtc.Value);
-        }
-
-        if (_settings.RecoveryMode == MuleRecoveryMode.Scheduled && deferredUntilUtc != null)
-            _schedulerSignal.SignalRecoveryAt(deferredUntilUtc.Value);
+        if (_settings.RecoveryMode == MuleRecoveryMode.Scheduled && nextAttemptOnUtc != null)
+            _schedulerSignal.SignalRecoveryAt(nextAttemptOnUtc.Value);
 
         if (_settings.CleanupMode == MuleCleanupMode.Scheduled && completedOnUtc != null)
             _schedulerSignal.SignalCleanupAt(completedOnUtc.Value.Add(GetCompletedRetention()));
+
+        if (completedOnUtc != null)
+        {
+            await NotifyAsync(MuleLifecycleEventKind.ActionCompleted, action, completedOnUtc.Value, null, cancellationToken);
+        }
+        else if (nextAttemptOnUtc != null)
+        {
+            await NotifyAsync(MuleLifecycleEventKind.AttemptFailed, action, DateTimeOffset.UtcNow,
+                new { Error = failureError, NextAttemptOnUtc = nextAttemptOnUtc }, cancellationToken);
+            await NotifyAsync(MuleLifecycleEventKind.RetryScheduled, action, DateTimeOffset.UtcNow,
+                new { NextAttemptOnUtc = nextAttemptOnUtc }, cancellationToken);
+        }
+        else
+        {
+            await NotifyAsync(MuleLifecycleEventKind.RetriesExhausted, action, DateTimeOffset.UtcNow,
+                new { Error = failureError }, cancellationToken);
+        }
     }
+
+    private ValueTask NotifyAsync(
+        MuleLifecycleEventKind kind,
+        DurableAction action,
+        DateTimeOffset occurredOnUtc,
+        object payload,
+        CancellationToken cancellationToken)
+        => _lifecycle.OnEventAsync(new MuleLifecycleEvent
+        {
+            Kind = kind,
+            ActionId = action.Id,
+            ActionKey = action.Key,
+            Lane = action.Lane,
+            CorrelationId = action.CorrelationId,
+            OccurredOnUtc = occurredOnUtc,
+            Payload = payload
+        }, cancellationToken);
 
     private IReadOnlyCollection<string> GetLaneNames()
         => new[] { MuleSettings.DefaultLane }
@@ -397,40 +312,7 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
     private static string NormalizeLane(string lane)
         => string.IsNullOrWhiteSpace(lane) ? MuleSettings.DefaultLane : lane;
 
-    private DateTimeOffset NormalizeDeferral(DateTimeOffset requested, DateTimeOffset now)
-    {
-        var minimumDelay = _settings.MinimumDeferralDelay <= TimeSpan.Zero
-            ? TimeSpan.FromMilliseconds(100)
-            : _settings.MinimumDeferralDelay;
-        var minimum = now.Add(minimumDelay);
-        return requested < minimum ? minimum : requested;
-    }
-
-    private static IMuleExecutionStorage RequireExecutionStorage(IMuleStorage storage)
-        => storage as IMuleExecutionStorage
-            ?? throw new NotSupportedException(
-                $"Storage '{storage.GetType().FullName}' does not support cooperative deferral.");
-
-    private void TryNotifyPendingWork(MulePendingWork work)
-    {
-        try
-        {
-            _pendingWorkNotifier.TryNotify(work);
-        }
-        catch (Exception exception)
-        {
-            _logger.LogWarning(
-                exception,
-                "Mule could not publish pending work {MuleActionId} for lane {MuleLane}.",
-                work.ActionId,
-                work.Lane);
-        }
-    }
-
-    private sealed record ExecutionItem(
-        DurableAction Action,
-        DateTimeOffset QueuedOnUtc,
-        MuleExecutionKeyCoordinator.MuleExecutionKeyLease ExecutionKeyLease);
+    private sealed record ExecutionItem(DurableAction Action, DateTimeOffset QueuedOnUtc);
 
     private sealed record LaneExecutor(Channel<ExecutionItem> Channel, IReadOnlyCollection<Task> Workers, bool IsBounded);
 }
