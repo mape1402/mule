@@ -3,6 +3,7 @@ namespace Mule.Tests;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Mule.Cancellation;
+using Mule.Lifecycle;
 using NSubstitute;
 
 public sealed class CancellationCoreTests
@@ -52,6 +53,29 @@ public sealed class CancellationCoreTests
         Assert.Equal(outcome, result.Outcome);
         Assert.Equal(isCancelled, result.IsCancelled);
         await storage.Received(1).CancelAsync(id, now, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CancelAsync_Should_Use_The_Runtime_Clock_When_Storage_Omits_The_Cancellation_Time()
+    {
+        var id = Ulid.NewUlid();
+        var now = DateTimeOffset.UtcNow;
+        var storage = Substitute.For<IMuleCancellationStorage>();
+        var lifecycle = Substitute.For<IMuleLifecycleObserver>();
+        storage.CancelAsync(id, now, Arg.Any<CancellationToken>())
+            .Returns(new MuleCancellationResult(id, MuleCancellationOutcome.Cancelled));
+        using var services = new ServiceCollection().AddSingleton(storage).BuildServiceProvider();
+        var service = new MuleCancellationService(
+            services,
+            new FixedTimeProvider(now),
+            NullLogger<MuleCancellationService>.Instance,
+            lifecycle);
+
+        await service.CancelAsync(id);
+
+        await lifecycle.Received(1).OnEventAsync(
+            Arg.Is<MuleLifecycleEvent>(value => value.ActionId == id && value.OccurredOnUtc == now),
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]

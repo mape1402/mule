@@ -1,5 +1,7 @@
 namespace Mule.ControlPlane;
 
+using System.Text.Json.Serialization;
+
 public interface IControlPlaneId
 {
     string Value { get; }
@@ -7,6 +9,7 @@ public interface IControlPlaneId
 
 public readonly record struct ServiceId : IControlPlaneId
 {
+    [JsonConstructor]
     public ServiceId(string value) => Value = ControlPlaneId.Normalize(value, nameof(ServiceId));
     public string Value { get; }
     public override string ToString() => Value ?? string.Empty;
@@ -15,6 +18,7 @@ public readonly record struct ServiceId : IControlPlaneId
 
 public readonly record struct InstanceId : IControlPlaneId
 {
+    [JsonConstructor]
     public InstanceId(string value) => Value = ControlPlaneId.Normalize(value, nameof(InstanceId));
     public string Value { get; }
     public override string ToString() => Value ?? string.Empty;
@@ -23,6 +27,7 @@ public readonly record struct InstanceId : IControlPlaneId
 
 public readonly record struct EnvironmentId : IControlPlaneId
 {
+    [JsonConstructor]
     public EnvironmentId(string value) => Value = ControlPlaneId.Normalize(value, nameof(EnvironmentId));
     public string Value { get; }
     public override string ToString() => Value ?? string.Empty;
@@ -31,6 +36,7 @@ public readonly record struct EnvironmentId : IControlPlaneId
 
 public readonly record struct ContractType : IControlPlaneId
 {
+    [JsonConstructor]
     public ContractType(string value) => Value = ControlPlaneId.Normalize(value, nameof(ContractType));
     public string Value { get; }
     public override string ToString() => Value ?? string.Empty;
