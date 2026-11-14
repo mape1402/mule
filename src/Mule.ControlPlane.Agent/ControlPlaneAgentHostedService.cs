@@ -1,6 +1,5 @@
 namespace Mule.ControlPlane.Agent;
 
-using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -109,7 +108,9 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
         var existing = await _receipts.FindAsync(command.CommandId, cancellationToken);
         if (existing != null)
         {
-            await _transport.SendCommandResultAsync(existing, cancellationToken);
+            var rebound = existing with { Agent = _options.Identity, DispatchToken = command.DispatchToken };
+            await _receipts.SaveAsync(rebound, cancellationToken);
+            await _transport.SendCommandResultAsync(rebound, cancellationToken);
             return;
         }
 
@@ -127,18 +128,31 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
 
         try
         {
-            switch (command.Kind)
+            using var scope = _scopeFactory.CreateScope();
+            var handlers = scope.ServiceProvider.GetServices<IControlPlaneCommandHandler>()
+                .Where(handler => handler.Kind == command.Kind)
+                .Take(2)
+                .ToArray();
+            if (handlers.Length == 0)
             {
-                case ControlPlaneCommandKind.CancelAction:
-                    await ExecuteCancellationAsync(command, cancellationToken);
-                    break;
-                case ControlPlaneCommandKind.ReplayAction:
-                    await ExecuteReplayAsync(command, cancellationToken);
-                    break;
-                default:
-                    await CompleteCommandAsync(command, ControlPlaneCommandStatus.Rejected, "unsupported_command", "The command kind is not supported.", cancellationToken);
-                    break;
+                await CompleteCommandAsync(command, ControlPlaneCommandStatus.Rejected, "unsupported_command", "The command kind is not supported.", cancellationToken);
+                return;
             }
+            if (handlers.Length > 1)
+            {
+                await CompleteCommandAsync(command, ControlPlaneCommandStatus.Failed, "ambiguous_command_handler", "More than one handler is registered for the command kind.", cancellationToken);
+                return;
+            }
+
+            var execution = await handlers[0].ExecuteAsync(command, cancellationToken);
+            var status = IsTerminal(execution.Status) ? execution.Status : ControlPlaneCommandStatus.Failed;
+            await CompleteCommandAsync(
+                command,
+                status,
+                status == execution.Status ? execution.ErrorCode : "invalid_handler_result",
+                status == execution.Status ? execution.Message : "The command handler returned a non-terminal status.",
+                cancellationToken,
+                execution.Payload);
         }
         catch (Exception exception)
         {
@@ -147,44 +161,13 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
         }
     }
 
-    private async ValueTask ExecuteCancellationAsync(ControlPlaneCommandEnvelope command, CancellationToken cancellationToken)
-    {
-        var payload = JsonSerializer.Deserialize<CancelActionCommand>(command.Payload)
-            ?? throw new InvalidOperationException("The cancellation payload is invalid.");
-        using var scope = _scopeFactory.CreateScope();
-        var result = await scope.ServiceProvider.GetRequiredService<IMuleCancellationService>().CancelAsync(payload.ActionId, cancellationToken);
-        await CompleteCommandAsync(command,
-            result.IsCancelled ? ControlPlaneCommandStatus.Completed : ControlPlaneCommandStatus.Rejected,
-            result.IsCancelled ? null : result.Outcome.ToString(),
-            result.Outcome.ToString(), cancellationToken);
-    }
-
-    private async ValueTask ExecuteReplayAsync(ControlPlaneCommandEnvelope command, CancellationToken cancellationToken)
-    {
-        var payload = JsonSerializer.Deserialize<ReplayActionCommand>(command.Payload)
-            ?? throw new InvalidOperationException("The replay payload is invalid.");
-        using var scope = _scopeFactory.CreateScope();
-        var result = await scope.ServiceProvider.GetRequiredService<IMuleReplayService>().ReplayAsync(payload.ActionId, new MuleReplayRequest
-        {
-            RequestId = payload.RequestId,
-            RequestedBy = payload.RequestedBy,
-            Reason = payload.Reason,
-            ScheduleOnUtc = payload.ScheduleOnUtc,
-            AllowParallelReplay = payload.AllowParallelReplay
-        }, cancellationToken);
-        var accepted = result.Outcome is MuleReplayOutcome.Scheduled or MuleReplayOutcome.AlreadyScheduled;
-        await CompleteCommandAsync(command,
-            accepted ? ControlPlaneCommandStatus.Completed : ControlPlaneCommandStatus.Rejected,
-            accepted ? null : result.Outcome.ToString(),
-            result.Outcome.ToString(), cancellationToken);
-    }
-
     private async ValueTask CompleteCommandAsync(
         ControlPlaneCommandEnvelope command,
         ControlPlaneCommandStatus status,
         string errorCode,
         string message,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        byte[] payload = null)
     {
         var result = new ControlPlaneCommandResult
         {
@@ -194,6 +177,7 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
             OccurredOnUtc = _timeProvider.GetUtcNow(),
             ErrorCode = errorCode,
             Message = message,
+            Payload = payload ?? Array.Empty<byte>(),
             DispatchToken = command.DispatchToken
         };
         await _receipts.SaveAsync(result, cancellationToken);
@@ -201,4 +185,8 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
     }
 
     private static TimeSpan Normalize(TimeSpan value, TimeSpan fallback) => value <= TimeSpan.Zero ? fallback : value;
+
+    private static bool IsTerminal(ControlPlaneCommandStatus status)
+        => status is ControlPlaneCommandStatus.Completed or ControlPlaneCommandStatus.Failed
+            or ControlPlaneCommandStatus.Rejected or ControlPlaneCommandStatus.Expired;
 }
