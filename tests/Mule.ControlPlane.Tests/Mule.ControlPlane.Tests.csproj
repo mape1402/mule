@@ -9,7 +9,11 @@
     <ProjectReference Include="..\..\src\Mule.ControlPlane.Abstractions\Mule.ControlPlane.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Mule.ControlPlane.Server\Mule.ControlPlane.Server.csproj" />
     <ProjectReference Include="..\..\src\Mule.ControlPlane.Storage.EntityFrameworkCore\Mule.ControlPlane.Storage.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ControlPlane.Agent\Mule.ControlPlane.Agent.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ControlPlane.Transport.Local\Mule.ControlPlane.Transport.Local.csproj" />
+    <ProjectReference Include="..\..\src\Mule.InMemory\Mule.InMemory.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="8.0.18" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
   </ItemGroup>
 
 </Project>
