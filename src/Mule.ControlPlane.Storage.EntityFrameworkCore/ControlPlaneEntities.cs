@@ -55,6 +55,8 @@ public sealed class ControlPlaneAgentRecord
 public sealed class ControlPlaneCommandRecord
 {
     public Ulid CommandId { get; set; }
+    public Ulid ConcurrencyToken { get; set; } = Ulid.NewUlid();
+    public Ulid DispatchToken { get; set; }
     public int ContractVersion { get; set; }
     public ControlPlaneCommandKind Kind { get; set; }
     public string ServiceId { get; set; }
@@ -70,6 +72,7 @@ public sealed class ControlPlaneCommandRecord
     public string Reason { get; set; }
     public ControlPlaneCommandStatus Status { get; set; }
     public DateTimeOffset? DispatchedOnUtc { get; set; }
+    public DateTimeOffset? LeaseExpiresOnUtc { get; set; }
     public DateTimeOffset? ResultOnUtc { get; set; }
     public string ErrorCode { get; set; }
     public string ResultMessage { get; set; }

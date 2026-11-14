@@ -70,6 +70,7 @@ message CommandMessage {
   bool has_expiration = 12;
   string requested_by = 13;
   string reason = 14;
+  string dispatch_token = 15;
 }
 
 message CommandResultMessage {
@@ -80,6 +81,7 @@ message CommandResultMessage {
   string error_code = 5;
   string message = 6;
   bytes payload = 7;
+  string dispatch_token = 8;
 }
 
 message AgentMessage {

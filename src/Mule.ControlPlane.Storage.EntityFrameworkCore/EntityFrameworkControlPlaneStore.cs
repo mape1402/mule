@@ -2,19 +2,45 @@ namespace Mule.ControlPlane.Storage.EntityFrameworkCore;
 
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Mule.ControlPlane.Server;
 
 internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStore, IControlPlaneQueryService
 {
     private readonly ControlPlaneDbContext _db;
+    private readonly MuleControlPlaneServerOptions _options;
+    private readonly TimeProvider _timeProvider;
 
-    public EntityFrameworkControlPlaneStore(ControlPlaneDbContext db)
-        => _db = db ?? throw new ArgumentNullException(nameof(db));
+    public EntityFrameworkControlPlaneStore(
+        ControlPlaneDbContext db,
+        IOptions<MuleControlPlaneServerOptions> options,
+        TimeProvider timeProvider)
+    {
+        _db = db ?? throw new ArgumentNullException(nameof(db));
+        _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+    }
 
     public async ValueTask<ControlPlaneEventAck> IngestAsync(
         ControlPlaneAgentIdentity agent,
         IReadOnlyCollection<ControlPlaneEventEnvelope> events,
         CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await IngestCoreAsync(agent, events, cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            _db.ChangeTracker.Clear();
+            return await IngestCoreAsync(agent, events, cancellationToken);
+        }
+    }
+
+    private async ValueTask<ControlPlaneEventAck> IngestCoreAsync(
+        ControlPlaneAgentIdentity agent,
+        IReadOnlyCollection<ControlPlaneEventEnvelope> events,
+        CancellationToken cancellationToken)
     {
         var ids = events.Select(x => x.EventId).Distinct().ToArray();
         var existing = await _db.Events.AsNoTracking()
@@ -45,7 +71,7 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         await UpsertAgentAsync(new ControlPlaneHeartbeat
         {
             Agent = agent,
-            SentOnUtc = additions.LastOrDefault()?.OccurredOnUtc ?? DateTimeOffset.UtcNow,
+            SentOnUtc = additions.LastOrDefault()?.OccurredOnUtc ?? _timeProvider.GetUtcNow(),
             LastAcknowledgedSequence = events.Max(x => x.Sequence)
         }, cancellationToken);
         await _db.SaveChangesAsync(cancellationToken);
@@ -60,8 +86,17 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
 
     public async ValueTask RecordHeartbeatAsync(ControlPlaneHeartbeat heartbeat, CancellationToken cancellationToken = default)
     {
-        await UpsertAgentAsync(heartbeat, cancellationToken);
-        await _db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await UpsertAgentAsync(heartbeat, cancellationToken);
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            _db.ChangeTracker.Clear();
+            await UpsertAgentAsync(heartbeat, cancellationToken);
+            await _db.SaveChangesAsync(cancellationToken);
+        }
     }
 
     public async ValueTask<ControlPlaneCommandEnvelope> AddCommandAsync(
@@ -72,9 +107,10 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         if (existing != null)
             return ToEnvelope(existing);
 
-        await _db.Commands.AddAsync(new ControlPlaneCommandRecord
+        var record = new ControlPlaneCommandRecord
         {
             CommandId = command.CommandId,
+            ConcurrencyToken = Ulid.NewUlid(),
             ContractVersion = command.ContractVersion,
             Kind = command.Kind,
             ServiceId = command.ServiceId.Value,
@@ -88,8 +124,20 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
             RequestedBy = command.RequestedBy,
             Reason = command.Reason,
             Status = ControlPlaneCommandStatus.Pending
-        }, cancellationToken);
-        await _db.SaveChangesAsync(cancellationToken);
+        };
+        await _db.Commands.AddAsync(record, cancellationToken);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            _db.ChangeTracker.Clear();
+            var persisted = await _db.Commands.AsNoTracking()
+                .SingleOrDefaultAsync(x => x.CommandId == command.CommandId, cancellationToken);
+            if (persisted == null) throw;
+            return ToEnvelope(persisted);
+        }
         return command;
     }
 
@@ -102,32 +150,49 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         var service = agent.ServiceId.Value;
         var environment = agent.Environment.Value;
         var instance = agent.InstanceId.Value;
-        var expired = await _db.Commands
+        var expiredIds = await _db.Commands.AsNoTracking()
             .Where(x => x.ServiceId == service && x.Environment == environment
-                && x.Status == ControlPlaneCommandStatus.Pending
+                && (x.Status == ControlPlaneCommandStatus.Pending || x.Status == ControlPlaneCommandStatus.Dispatched)
                 && x.ExpiresOnUtc != null && x.ExpiresOnUtc <= now)
+            .Select(x => x.CommandId)
             .ToListAsync(cancellationToken);
-        foreach (var command in expired)
-            command.Status = ControlPlaneCommandStatus.Expired;
+        foreach (var id in expiredIds)
+            await TryExpireCommandAsync(id, now, cancellationToken);
 
-        var commands = await _db.Commands
+        var candidateIds = await _db.Commands.AsNoTracking()
             .Where(x => x.ServiceId == service && x.Environment == environment
-                && x.Status == ControlPlaneCommandStatus.Pending
+                && (x.Status == ControlPlaneCommandStatus.Pending
+                    || (x.Status == ControlPlaneCommandStatus.Dispatched && x.LeaseExpiresOnUtc <= now))
                 && (x.ExpiresOnUtc == null || x.ExpiresOnUtc > now)
                 && (x.TargetInstanceId == null || x.TargetInstanceId == instance))
             .OrderBy(x => x.CreatedOnUtc)
+            .Select(x => x.CommandId)
             .Take(Math.Max(1, batchSize))
             .ToListAsync(cancellationToken);
-        foreach (var command in commands)
+        var claimed = new List<ControlPlaneCommandEnvelope>(candidateIds.Count);
+        foreach (var id in candidateIds)
         {
+            var command = await _db.Commands.SingleOrDefaultAsync(x => x.CommandId == id, cancellationToken);
+            if (command == null || !CanClaim(command, instance, now))
+                continue;
             command.Status = ControlPlaneCommandStatus.Dispatched;
             command.DispatchedInstanceId = instance;
             command.DispatchedOnUtc = now;
+            command.LeaseExpiresOnUtc = now.Add(Normalize(_options.CommandLeaseDuration, TimeSpan.FromMinutes(1)));
+            command.DispatchToken = Ulid.NewUlid();
+            command.ConcurrencyToken = Ulid.NewUlid();
+            try
+            {
+                await _db.SaveChangesAsync(cancellationToken);
+                claimed.Add(ToEnvelope(command));
+                _db.Entry(command).State = EntityState.Detached;
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                _db.ChangeTracker.Clear();
+            }
         }
-
-        if (expired.Count > 0 || commands.Count > 0)
-            await _db.SaveChangesAsync(cancellationToken);
-        return commands.Select(ToEnvelope).ToArray();
+        return claimed;
     }
 
     public async ValueTask RecordCommandResultAsync(ControlPlaneCommandResult result, CancellationToken cancellationToken = default)
@@ -137,6 +202,10 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
             return;
         if (IsTerminal(command.Status))
             return;
+        if (command.Status != ControlPlaneCommandStatus.Dispatched
+            || command.DispatchToken == Ulid.Empty
+            || command.DispatchToken != result.DispatchToken)
+            return;
 
         command.Status = result.Status;
         command.ResultOnUtc = result.OccurredOnUtc;
@@ -144,7 +213,16 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         command.ResultMessage = result.Message;
         command.ResultPayload = result.Payload.ToArray();
         command.DispatchedInstanceId ??= result.Agent.InstanceId.Value;
-        await _db.SaveChangesAsync(cancellationToken);
+        command.LeaseExpiresOnUtc = null;
+        command.ConcurrencyToken = Ulid.NewUlid();
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            _db.ChangeTracker.Clear();
+        }
     }
 
     public async ValueTask<ControlPlaneCommandResult> GetCommandResultAsync(Ulid commandId, CancellationToken cancellationToken = default)
@@ -165,7 +243,8 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
             OccurredOnUtc = command.ResultOnUtc.Value,
             ErrorCode = command.ErrorCode,
             Message = command.ResultMessage,
-            Payload = command.ResultPayload ?? Array.Empty<byte>()
+            Payload = command.ResultPayload ?? Array.Empty<byte>(),
+            DispatchToken = command.DispatchToken
         };
     }
 
@@ -181,9 +260,10 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
             var search = query.Search.Trim();
+            var hasActionId = Ulid.TryParse(search, out var actionId);
             source = source.Where(x => x.ActionKey.Contains(search)
                 || (x.CorrelationId != null && x.CorrelationId.Contains(search))
-                || x.ActionId.ToString() == search);
+                || (hasActionId && x.ActionId == actionId));
         }
 
         var count = await source.LongCountAsync(cancellationToken);
@@ -236,9 +316,10 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
             .GroupBy(x => x.Lane).Select(x => new { x.Key, Count = x.LongCount() }).ToListAsync(cancellationToken);
         var failures = await actions.Where(x => x.Status == DurableActionStatus.Failed)
             .GroupBy(x => x.ActionKey).Select(x => new { x.Key, Count = x.LongCount() }).ToListAsync(cancellationToken);
-        var connectedSince = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var now = _timeProvider.GetUtcNow();
+        var connectedSince = now.Subtract(Normalize(_options.AgentOfflineAfter, TimeSpan.FromMinutes(2)));
         var connected = await agents.LongCountAsync(x => x.LastSeenOnUtc >= connectedSince, cancellationToken);
-        var since = DateTimeOffset.UtcNow.AddHours(-24);
+        var since = now.AddHours(-24);
         var points = await activity.Where(x => x.BucketOnUtc >= since).OrderBy(x => x.BucketOnUtc).ToListAsync(cancellationToken);
 
         long Count(DurableActionStatus value) => status.FirstOrDefault(x => x.Key == value)?.Count ?? 0;
@@ -460,7 +541,8 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         CreatedOnUtc = value.CreatedOnUtc,
         ExpiresOnUtc = value.ExpiresOnUtc,
         RequestedBy = value.RequestedBy,
-        Reason = value.Reason
+        Reason = value.Reason,
+        DispatchToken = value.DispatchToken
     };
 
     private static ControlPlaneActionSummary ToSummary(ControlPlaneActionProjection value) => new()
@@ -496,6 +578,34 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
     private static bool IsTerminal(ControlPlaneCommandStatus status)
         => status is ControlPlaneCommandStatus.Completed or ControlPlaneCommandStatus.Failed
             or ControlPlaneCommandStatus.Rejected or ControlPlaneCommandStatus.Expired;
+
+    private async ValueTask TryExpireCommandAsync(Ulid commandId, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var command = await _db.Commands.SingleOrDefaultAsync(x => x.CommandId == commandId, cancellationToken);
+        if (command == null || IsTerminal(command.Status) || command.ExpiresOnUtc is not { } expiration || expiration > now)
+            return;
+        command.Status = ControlPlaneCommandStatus.Expired;
+        command.ResultOnUtc = now;
+        command.LeaseExpiresOnUtc = null;
+        command.ConcurrencyToken = Ulid.NewUlid();
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+            _db.Entry(command).State = EntityState.Detached;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            _db.ChangeTracker.Clear();
+        }
+    }
+
+    private static bool CanClaim(ControlPlaneCommandRecord command, string instance, DateTimeOffset now)
+        => (command.Status == ControlPlaneCommandStatus.Pending
+            || (command.Status == ControlPlaneCommandStatus.Dispatched && command.LeaseExpiresOnUtc <= now))
+            && (command.ExpiresOnUtc == null || command.ExpiresOnUtc > now)
+            && (command.TargetInstanceId == null || command.TargetInstanceId == instance);
+
+    private static TimeSpan Normalize(TimeSpan value, TimeSpan fallback) => value <= TimeSpan.Zero ? fallback : value;
 
     private static string ReadError(byte[] payload)
     {

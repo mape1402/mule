@@ -27,10 +27,9 @@ public static class GrpcControlPlaneRegistrationExtensions
         return builder;
     }
 
-    public static IEndpointRouteBuilder MapMuleControlPlaneGrpc(this IEndpointRouteBuilder endpoints)
+    public static GrpcServiceEndpointConventionBuilder MapMuleControlPlaneGrpc(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
-        endpoints.MapGrpcService<ControlPlaneGrpcService>();
-        return endpoints;
+        return endpoints.MapGrpcService<ControlPlaneGrpcService>();
     }
 }

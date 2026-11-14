@@ -5,6 +5,8 @@ using Microsoft.Extensions.DependencyInjection;
 public interface IControlPlaneRegistrationBuilder
 {
     IServiceCollection Services { get; }
+
+    IControlPlaneRegistrationBuilder Configure(Action<MuleControlPlaneServerOptions> configure);
 }
 
 internal sealed class ControlPlaneRegistrationBuilder : IControlPlaneRegistrationBuilder
@@ -13,4 +15,11 @@ internal sealed class ControlPlaneRegistrationBuilder : IControlPlaneRegistratio
         => Services = services ?? throw new ArgumentNullException(nameof(services));
 
     public IServiceCollection Services { get; }
+
+    public IControlPlaneRegistrationBuilder Configure(Action<MuleControlPlaneServerOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        Services.Configure(configure);
+        return this;
+    }
 }

@@ -29,4 +29,6 @@ public sealed record ControlPlaneCommandEnvelope
     public string RequestedBy { get; init; }
 
     public string Reason { get; init; }
+
+    public Ulid DispatchToken { get; init; }
 }
