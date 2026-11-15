@@ -1,5 +1,6 @@
 namespace Mule.ControlPlane.Web.Areas.MuleControlPlane.Pages.Actions;
 
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -55,18 +56,37 @@ public sealed class IndexModel : PageModel
     {
         if (!Ulid.TryParse(actionId, out var id)) return BadRequest("The action ID is invalid.");
         var events = await _queries.GetActionEventsAsync(id, cancellationToken);
-        return new JsonResult(events.Select(item => new
+        var attempt = 0;
+        var result = events.Select(item =>
         {
-            EventId = item.EventId.ToString(),
-            item.Sequence,
-            Kind = item.Kind.ToString(),
-            ActionId = item.ActionId.ToString(),
-            ServiceId = item.Agent.ServiceId.Value,
-            Environment = item.Agent.Environment.Value,
-            InstanceId = item.Agent.InstanceId.Value,
-            OccurredOnUtc = item.OccurredOnUtc,
-            PayloadType = item.PayloadType.Value
-        }));
+            var details = ReadEventDetails(item.Payload);
+            if (item.Kind == ControlPlaneEventKind.AttemptStarted)
+                attempt = details.Attempt ?? attempt + 1;
+            var eventAttempt = item.Kind is ControlPlaneEventKind.AttemptStarted
+                or ControlPlaneEventKind.AttemptFailed
+                or ControlPlaneEventKind.RetryScheduled
+                or ControlPlaneEventKind.RetriesExhausted
+                    ? attempt
+                    : (int?)null;
+            return new
+            {
+                EventId = item.EventId.ToString(),
+                item.Sequence,
+                Kind = item.Kind.ToString(),
+                ActionId = item.ActionId.ToString(),
+                ServiceId = item.Agent.ServiceId.Value,
+                Environment = item.Agent.Environment.Value,
+                InstanceId = item.Agent.InstanceId.Value,
+                item.CorrelationId,
+                TraceId = ReadTraceId(item.Metadata),
+                Attempt = eventAttempt,
+                details.Error,
+                details.NextAttemptOnUtc,
+                OccurredOnUtc = item.OccurredOnUtc,
+                PayloadType = item.PayloadType.Value
+            };
+        }).ToArray();
+        return new JsonResult(result);
     }
 
     public async Task<IActionResult> OnPostCancelAsync([FromBody] ActionCommandRequest request, CancellationToken cancellationToken = default)
@@ -108,6 +128,7 @@ public sealed class IndexModel : PageModel
         Environment = item.Environment.Value,
         ActionKey = item.ActionKey.Value,
         item.Lane,
+        item.TraceId,
         item.CorrelationId,
         Status = item.Status.ToString(),
         item.Attempts,
@@ -118,5 +139,61 @@ public sealed class IndexModel : PageModel
         item.TerminalOnUtc
     };
 
+    private static EventDetails ReadEventDetails(byte[] payload)
+    {
+        if (payload == null || payload.Length == 0)
+            return new EventDetails();
+
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                return new EventDetails();
+
+            var properties = document.RootElement.EnumerateObject().ToArray();
+            var attempt = Property(properties, "attempt");
+            var error = Property(properties, "error");
+            var nextAttempt = Property(properties, "nextAttemptOnUtc");
+            return new EventDetails
+            {
+                Attempt = attempt is { ValueKind: JsonValueKind.Number } && attempt.Value.TryGetInt32(out var value)
+                    ? value
+                    : null,
+                Error = error is { ValueKind: JsonValueKind.String } ? error.Value.GetString() : null,
+                NextAttemptOnUtc = nextAttempt is { ValueKind: JsonValueKind.String }
+                    && nextAttempt.Value.TryGetDateTimeOffset(out var parsed)
+                        ? parsed
+                        : null
+            };
+        }
+        catch (JsonException)
+        {
+            return new EventDetails();
+        }
+    }
+
+    private static JsonElement? Property(IEnumerable<JsonProperty> properties, string name)
+        => properties.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)).Value;
+
+    private static string ReadTraceId(IReadOnlyDictionary<string, string> metadata)
+    {
+        if (metadata == null)
+            return null;
+        var traceParent = metadata.FirstOrDefault(item =>
+            string.Equals(item.Key, "traceparent", StringComparison.OrdinalIgnoreCase)).Value;
+        var traceState = metadata.FirstOrDefault(item =>
+            string.Equals(item.Key, "tracestate", StringComparison.OrdinalIgnoreCase)).Value;
+        return ActivityContext.TryParse(traceParent, traceState, true, out var context)
+            ? context.TraceId.ToHexString()
+            : null;
+    }
+
     public sealed record ActionCommandRequest(string ActionId, string ServiceId, string Environment, string Reason);
+
+    private sealed record EventDetails
+    {
+        public int? Attempt { get; init; }
+        public string Error { get; init; }
+        public DateTimeOffset? NextAttemptOnUtc { get; init; }
+    }
 }

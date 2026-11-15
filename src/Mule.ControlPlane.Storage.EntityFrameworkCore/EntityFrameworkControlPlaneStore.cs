@@ -1,5 +1,6 @@
 namespace Mule.ControlPlane.Storage.EntityFrameworkCore;
 
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -261,8 +262,12 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         {
             var search = query.Search.Trim();
             var hasActionId = Ulid.TryParse(search, out var actionId);
+            var metadataMatches = _db.Events.AsNoTracking()
+                .Where(x => x.Metadata != null && x.Metadata.Contains(search))
+                .Select(x => x.ActionId);
             source = source.Where(x => x.ActionKey.Contains(search)
                 || (x.CorrelationId != null && x.CorrelationId.Contains(search))
+                || metadataMatches.Contains(x.ActionId)
                 || (hasActionId && x.ActionId == actionId));
         }
 
@@ -271,14 +276,23 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         var page = Math.Max(1, query.Page);
         var size = Math.Clamp(query.PageSize, 1, 200);
         var items = await source.Skip((page - 1) * size).Take(size).ToListAsync(cancellationToken);
-        return new ControlPlaneActionPage(items.Select(ToSummary).ToArray(), count, page, size);
+        var traceIds = await GetTraceIdsAsync(items, cancellationToken);
+        return new ControlPlaneActionPage(
+            items.Select(item => ToSummary(item, traceIds.GetValueOrDefault(item.ActionId))).ToArray(),
+            count,
+            page,
+            size);
     }
 
     public async ValueTask<ControlPlaneActionSummary> GetActionAsync(Ulid actionId, CancellationToken cancellationToken = default)
     {
         var item = await _db.Actions.AsNoTracking().OrderByDescending(x => x.UpdatedOnUtc)
             .FirstOrDefaultAsync(x => x.ActionId == actionId, cancellationToken);
-        return item == null ? null : ToSummary(item);
+        if (item == null)
+            return null;
+
+        var traceIds = await GetTraceIdsAsync([item], cancellationToken);
+        return ToSummary(item, traceIds.GetValueOrDefault(item.ActionId));
     }
 
     public async ValueTask<IReadOnlyCollection<ControlPlaneEventEnvelope>> GetActionEventsAsync(
@@ -562,13 +576,40 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         DispatchToken = value.DispatchToken
     };
 
-    private static ControlPlaneActionSummary ToSummary(ControlPlaneActionProjection value) => new()
+    private async Task<IReadOnlyDictionary<Ulid, string>> GetTraceIdsAsync(
+        IReadOnlyCollection<ControlPlaneActionProjection> actions,
+        CancellationToken cancellationToken)
+    {
+        if (actions.Count == 0)
+            return new Dictionary<Ulid, string>();
+
+        var actionIds = actions.Select(item => item.ActionId).Distinct().ToArray();
+        var candidates = await _db.Events.AsNoTracking()
+            .Where(item => actionIds.Contains(item.ActionId) && item.Metadata != null)
+            .OrderBy(item => item.OccurredOnUtc)
+            .Select(item => new { item.ActionId, item.Metadata })
+            .ToListAsync(cancellationToken);
+        var traceIds = new Dictionary<Ulid, string>();
+        foreach (var candidate in candidates)
+        {
+            if (traceIds.ContainsKey(candidate.ActionId))
+                continue;
+
+            var traceId = ReadTraceId(candidate.Metadata);
+            if (!string.IsNullOrWhiteSpace(traceId))
+                traceIds[candidate.ActionId] = traceId;
+        }
+        return traceIds;
+    }
+
+    private static ControlPlaneActionSummary ToSummary(ControlPlaneActionProjection value, string traceId = null) => new()
     {
         ActionId = value.ActionId,
         ServiceId = ServiceId.From(value.ServiceId),
         Environment = EnvironmentId.From(value.Environment),
         ActionKey = ActionKey.From(value.ActionKey),
         Lane = value.Lane,
+        TraceId = traceId,
         CorrelationId = value.CorrelationId,
         Status = value.Status,
         Attempts = value.Attempts,
@@ -578,6 +619,30 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         NextAttemptOnUtc = value.NextAttemptOnUtc,
         TerminalOnUtc = value.TerminalOnUtc
     };
+
+    private static string ReadTraceId(string metadata)
+    {
+        if (string.IsNullOrWhiteSpace(metadata))
+            return null;
+
+        try
+        {
+            var values = JsonSerializer.Deserialize<Dictionary<string, string>>(metadata);
+            if (values == null)
+                return null;
+            var traceParent = values.FirstOrDefault(item =>
+                string.Equals(item.Key, "traceparent", StringComparison.OrdinalIgnoreCase)).Value;
+            var traceState = values.FirstOrDefault(item =>
+                string.Equals(item.Key, "tracestate", StringComparison.OrdinalIgnoreCase)).Value;
+            return ActivityContext.TryParse(traceParent, traceState, true, out var context)
+                ? context.TraceId.ToHexString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     private static long GetContiguousSequence(IEnumerable<ControlPlaneEventEnvelope> events)
     {

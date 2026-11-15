@@ -254,7 +254,8 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
             Lane = action.Lane,
             CorrelationId = action.CorrelationId,
             OccurredOnUtc = occurredOnUtc,
-            Payload = payload
+            Payload = payload,
+            Metadata = MuleTraceContext.Deserialize(action.Metadata)
         }, cancellationToken);
 
     private IReadOnlyCollection<string> GetLaneNames()
