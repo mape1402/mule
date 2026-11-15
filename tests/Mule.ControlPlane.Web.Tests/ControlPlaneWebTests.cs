@@ -45,6 +45,28 @@ public sealed partial class ControlPlaneWebTests
     }
 
     [Fact]
+    public async Task StaticAssetsAdaptThirdPartyComponentsToTheZoorceTheme()
+    {
+        var webRoot = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory,
+            "..", "..", "..", "..", "..", "src", "Mule.ControlPlane.Web", "wwwroot"));
+        var css = await File.ReadAllTextAsync(Path.Combine(webRoot, "css", "control-plane.css"));
+        var compactCss = Whitespace().Replace(css, string.Empty);
+        var dashboard = await File.ReadAllTextAsync(Path.Combine(webRoot, "js", "control-plane-dashboard.js"));
+        var actions = await File.ReadAllTextAsync(Path.Combine(webRoot, "js", "control-plane-actions.js"));
+        var catalog = await File.ReadAllTextAsync(Path.Combine(webRoot, "js", "control-plane-catalog.js"));
+
+        Assert.Contains("--ag-data-background-color:var(--z-surface", compactCss);
+        Assert.Contains("--ag-header-foreground-color:var(--z-text", compactCss);
+        Assert.Contains(":root[data-zoorce-theme=\"dark\"].mcp-grid", compactCss);
+        Assert.Contains("value('--z-data-primary'", dashboard);
+        Assert.Contains("new MutationObserver(renderTheme)", dashboard);
+        Assert.Contains(".filter(item => item.value > 0)", dashboard);
+        Assert.Contains("theme: 'legacy'", actions);
+        Assert.Contains("theme:'legacy'", catalog);
+    }
+
+    [Fact]
     public async Task ActionEndpointReturnsFlatOperationalJson()
     {
         await using var application = await CreateApplicationAsync();
@@ -461,4 +483,7 @@ public sealed partial class ControlPlaneWebTests
 
     [GeneratedRegex("name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"")]
     private static partial Regex AntiforgeryToken();
+
+    [GeneratedRegex("\\s+")]
+    private static partial Regex Whitespace();
 }

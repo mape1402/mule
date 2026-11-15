@@ -5,6 +5,7 @@
     const token = root.querySelector('input[name="__RequestVerificationToken"]')?.value;
     const inspector = root.querySelector('[data-inspector]');
     const grid = agGrid.createGrid(document.getElementById('mcpActionsGrid'), {
+        theme: 'legacy',
         columnDefs: [
             {field:'actionKey',headerName:'Action',flex:1.4,minWidth:180}, {field:'status',width:120},
             {field:'lane',width:120}, {field:'attempts',width:95}, {field:'serviceId',headerName:'Service',width:150},
