@@ -77,7 +77,8 @@ internal sealed class MuleClient : IMuleClient
                 Lane = action.Lane,
                 CorrelationId = action.CorrelationId,
                 OccurredOnUtc = action.CreatedOnUtc,
-                Payload = new { action.PayloadType, action.Metadata }
+                Payload = new { action.PayloadType, action.Metadata },
+                Metadata = MuleTraceContext.Deserialize(action.Metadata)
             }, cancellationToken);
         }
 
@@ -97,6 +98,7 @@ internal sealed class MuleClient : IMuleClient
 
         var options = new EnqueueOptions();
         intent.Configure?.Invoke(options);
+        var metadata = MuleTraceContext.Capture(options.Metadata, options.TraceContext);
 
         return new DurableAction
         {
@@ -104,7 +106,7 @@ internal sealed class MuleClient : IMuleClient
             Lane = string.IsNullOrWhiteSpace(options.Lane) ? MuleSettings.DefaultLane : options.Lane,
             Payload = _serializer.Serialize(intent.Payload),
             PayloadType = intent.Payload.GetType().AssemblyQualifiedName,
-            Metadata = options.Metadata.Count == 0 ? null : JsonSerializer.Serialize(options.Metadata),
+            Metadata = metadata.Count == 0 ? null : JsonSerializer.Serialize(metadata),
             CorrelationId = options.CorrelationId,
             DeduplicationKey = options.DeduplicationKey,
             Status = DurableActionStatus.Pending,

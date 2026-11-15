@@ -85,7 +85,8 @@ internal sealed class MuleReplayService : IMuleReplayService
                 Lane = result.Replay?.Lane,
                 CorrelationId = result.Replay?.CorrelationId,
                 OccurredOnUtc = _timeProvider.GetUtcNow(),
-                Payload = new { request.RequestId, result.Outcome, result.Replay?.ReplayActionId }
+                Payload = new { request.RequestId, result.Outcome, result.Replay?.ReplayActionId },
+                Metadata = result.Replay?.Metadata ?? new Dictionary<string, string>()
             }, cancellationToken);
 
             return result;

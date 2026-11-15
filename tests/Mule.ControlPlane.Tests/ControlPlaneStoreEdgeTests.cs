@@ -1,5 +1,6 @@
 namespace Mule.ControlPlane.Tests;
 
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -70,8 +71,17 @@ public sealed class ControlPlaneStoreEdgeTests
         await using var provider = CreateProvider();
         var identity = Identity();
         var actionId = Ulid.NewUlid();
+        var traceContext = new ActivityContext(
+            ActivityTraceId.CreateRandom(),
+            ActivitySpanId.CreateRandom(),
+            ActivityTraceFlags.Recorded);
+        var traceParent = $"00-{traceContext.TraceId}-{traceContext.SpanId}-01";
         await IngestAsync(provider, Event(identity, actionId, 1, ControlPlaneEventKind.ActionCreated,
-            DateTimeOffset.UtcNow, correlationId: "correlation-77", actionKey: ActionKey.From("billing.capture"), lane: "priority"));
+            DateTimeOffset.UtcNow,
+            correlationId: "correlation-77",
+            actionKey: ActionKey.From("billing.capture"),
+            lane: "priority",
+            metadata: new Dictionary<string, string> { ["traceparent"] = traceParent }));
 
         await using var scope = provider.CreateAsyncScope();
         var queries = scope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>();
@@ -83,6 +93,7 @@ public sealed class ControlPlaneStoreEdgeTests
             new ControlPlaneActionQuery(Lane: "priority"),
             new ControlPlaneActionQuery(ActionKey: "billing.capture"),
             new ControlPlaneActionQuery(Search: "billing"),
+            new ControlPlaneActionQuery(Search: traceContext.TraceId.ToHexString()),
             new ControlPlaneActionQuery(Search: "correlation-77"),
             new ControlPlaneActionQuery(Search: actionId.ToString()),
             new ControlPlaneActionQuery(Page: -10, PageSize: 500, Descending: false)
@@ -94,6 +105,7 @@ public sealed class ControlPlaneStoreEdgeTests
         var normalized = await queries.GetActionsAsync(new ControlPlaneActionQuery(Page: 0, PageSize: 0));
         Assert.Equal(1, normalized.Page);
         Assert.Equal(1, normalized.PageSize);
+        Assert.Equal(traceContext.TraceId.ToHexString(), Assert.Single(normalized.Items).TraceId);
         Assert.Null(await queries.GetActionAsync(Ulid.NewUlid()));
         await Assert.ThrowsAsync<ArgumentNullException>(() => queries.GetActionsAsync(null).AsTask());
     }
@@ -306,13 +318,15 @@ public sealed class ControlPlaneStoreEdgeTests
         byte[] payload = null,
         string correlationId = null,
         ActionKey actionKey = default,
-        string lane = "payments") => new()
+        string lane = "payments",
+        IReadOnlyDictionary<string, string> metadata = null) => new()
     {
         EventId = Ulid.NewUlid(), Agent = identity, Sequence = sequence, Kind = kind,
         PayloadType = ContractType.From("mule.event.v1"), Payload = payload ?? Array.Empty<byte>(),
         OccurredOnUtc = occurredOnUtc, ActionId = actionId,
         ActionKey = actionKey,
-        Lane = lane, CorrelationId = correlationId
+        Lane = lane, CorrelationId = correlationId,
+        Metadata = metadata ?? new Dictionary<string, string>()
     };
 
     private static ControlPlaneCommandEnvelope Command(
