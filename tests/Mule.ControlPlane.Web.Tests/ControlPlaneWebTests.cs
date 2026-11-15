@@ -63,6 +63,8 @@ public sealed partial class ControlPlaneWebTests
         Assert.Contains("new MutationObserver(renderTheme)", dashboard);
         Assert.Contains(".filter(item => item.value > 0)", dashboard);
         Assert.Contains("theme: 'legacy'", actions);
+        Assert.Contains("field: 'traceId'", actions);
+        Assert.Contains("Attempt ${event.attempt", actions);
         Assert.Contains("theme:'legacy'", catalog);
     }
 
@@ -81,6 +83,7 @@ public sealed partial class ControlPlaneWebTests
         Assert.Equal("test", item.GetProperty("environment").GetString());
         Assert.Equal("billing.capture", item.GetProperty("actionKey").GetString());
         Assert.Equal("Pending", item.GetProperty("status").GetString());
+        Assert.Equal("4bf92f3577b34da6a3ce929d0e0e4736", item.GetProperty("traceId").GetString());
 
         var filtered = await application.GetTestClient().GetFromJsonAsync<JsonElement>(
             "/operations/actions?handler=List&status=Pending");
@@ -105,6 +108,42 @@ public sealed partial class ControlPlaneWebTests
         Assert.Equal("ActionCreated", item.GetProperty("kind").GetString());
         Assert.Equal("billing-1", item.GetProperty("instanceId").GetString());
         Assert.Equal("mule.action-created.v1", item.GetProperty("payloadType").GetString());
+        Assert.Equal("4bf92f3577b34da6a3ce929d0e0e4736", item.GetProperty("traceId").GetString());
+    }
+
+    [Fact]
+    public async Task EventsEndpointReturnsAttemptDetails()
+    {
+        await using var application = await CreateApplicationAsync();
+        var actionId = Ulid.NewUlid();
+        var identity = Identity();
+        var now = DateTimeOffset.UtcNow;
+        var next = now.AddMinutes(1);
+        await using (var scope = application.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IControlPlaneIngestion>().IngestAsync(identity,
+            [
+                Event(actionId, 1, ControlPlaneEventKind.ActionCreated, now),
+                Event(actionId, 2, ControlPlaneEventKind.AttemptStarted, now.AddSeconds(1),
+                    JsonSerializer.SerializeToUtf8Bytes(new { Attempt = 1 })),
+                Event(actionId, 3, ControlPlaneEventKind.AttemptFailed, now.AddSeconds(2),
+                    JsonSerializer.SerializeToUtf8Bytes(new { Error = "temporary", NextAttemptOnUtc = next })),
+                Event(actionId, 4, ControlPlaneEventKind.RetryScheduled, now.AddSeconds(3),
+                    JsonSerializer.SerializeToUtf8Bytes(new { NextAttemptOnUtc = next }))
+            ]);
+        }
+
+        var json = await application.GetTestClient().GetFromJsonAsync<JsonElement>(
+            $"/operations/actions?handler=Events&actionId={actionId}");
+        var events = json.EnumerateArray().ToArray();
+
+        Assert.Equal(4, events.Length);
+        Assert.Equal(1, events[1].GetProperty("attempt").GetInt32());
+        Assert.Equal(1, events[2].GetProperty("attempt").GetInt32());
+        Assert.Equal("temporary", events[2].GetProperty("error").GetString());
+        Assert.Equal(next.ToUnixTimeMilliseconds(),
+            events[2].GetProperty("nextAttemptOnUtc").GetDateTimeOffset().ToUnixTimeMilliseconds());
+        Assert.Equal(1, events[3].GetProperty("attempt").GetInt32());
     }
 
     [Fact]
@@ -424,11 +463,35 @@ public sealed partial class ControlPlaneWebTests
             OccurredOnUtc = DateTimeOffset.UtcNow,
             ActionId = actionId,
             ActionKey = ActionKey.From("billing.capture"),
-            Lane = "payments"
+            Lane = "payments",
+            CorrelationId = "invoice-42",
+            Metadata = new Dictionary<string, string>
+            {
+                ["traceparent"] = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+            }
         };
         await using var scope = application.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<IControlPlaneIngestion>().IngestAsync(identity, [value]);
     }
+
+    private static ControlPlaneEventEnvelope Event(
+        Ulid actionId,
+        long sequence,
+        ControlPlaneEventKind kind,
+        DateTimeOffset occurredOnUtc,
+        byte[] payload = null) => new()
+    {
+        EventId = Ulid.NewUlid(),
+        Agent = Identity(),
+        Sequence = sequence,
+        Kind = kind,
+        PayloadType = ContractType.From($"mule.{kind.ToString().ToLowerInvariant()}.v1"),
+        Payload = payload ?? Array.Empty<byte>(),
+        OccurredOnUtc = occurredOnUtc,
+        ActionId = actionId,
+        ActionKey = ActionKey.From("billing.capture"),
+        Lane = "payments"
+    };
 
     private static async Task<HttpResponseMessage> SendActionCommandAsync(HttpClient client, string handler, object body)
     {

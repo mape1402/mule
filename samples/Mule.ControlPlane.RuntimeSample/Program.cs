@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Mule;
 using Mule.Configuration;
@@ -56,10 +57,15 @@ public sealed class DemoWorkProducer(IServiceScopeFactory scopes) : BackgroundSe
     {
         while (!stoppingToken.IsCancellationRequested)
         {
+            using var activity = new Activity("mule.sample.enqueue")
+                .SetIdFormat(ActivityIdFormat.W3C)
+                .Start();
+            var reference = $"work-{Ulid.NewUlid()}";
             using var scope = scopes.CreateScope();
             await scope.ServiceProvider.GetRequiredService<IMuleClient>().EnqueueAsync(
                 RuntimeActions.Process,
-                new RemoteWork($"work-{Ulid.NewUlid()}"),
+                new RemoteWork(reference),
+                options => options.CorrelationId = reference,
                 stoppingToken);
             await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
         }

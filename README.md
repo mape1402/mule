@@ -272,6 +272,31 @@ public ValueTask ExecuteAsync(
 
 Good correlation IDs are values you already use in logs or tracing, such as a request id, order id, command id, distributed trace id, or upstream message id.
 
+### Distributed tracing
+
+When `Activity.Current` contains a W3C trace context, Mule captures its `traceparent` and optional `tracestate` automatically when the action is enqueued. The trace survives durable storage, retries, and Control Plane delivery without requiring trace identifiers in the business payload.
+
+Producers that receive an `ActivityContext` outside the current execution flow can provide the strongly typed context explicitly:
+
+```csharp
+await mule.EnqueueAsync(
+    BillingActionKeys.CapturePayment,
+    new CapturePayment(orderId, amount),
+    options => options.TraceContext = upstreamActivityContext,
+    cancellationToken);
+```
+
+Handlers can read the propagated context through `MuleActionContext<TPayload>.TraceContext` or its `TraceId` convenience property:
+
+```csharp
+logger.LogInformation(
+    "Executing durable action {ActionId} on trace {TraceId}.",
+    context.Id,
+    context.TraceId);
+```
+
+`TraceContext` is optional. Actions enqueued without an active or explicitly supplied W3C context continue to work and expose a null trace context.
+
 ### DeduplicationKey
 
 Use `DeduplicationKey` when the same logical action could be enqueued more than once and should only have one durable intent for the same `ActionKey`.
@@ -1249,7 +1274,9 @@ The public extension contracts are:
 
 `Mule.DurableActions.ControlPlane.Web` uses the Zoorce application shell, AG Grid for action, runtime, and command catalogs, and Apache ECharts for operational charts. SignalR publishes coalesced invalidations after state changes, so dashboards refresh quickly without requiring exact event-by-event realtime delivery.
 
-The dashboard includes pending, executing, completed, failed, and cancelled totals; connected runtime instances; backlog by lane; failures by action key; and 24-hour activity. The action catalog exposes lifecycle history and authorized cancel/replay commands.
+The dashboard includes pending, executing, completed, failed, and cancelled totals; connected runtime instances; backlog by lane; failures by action key; and 24-hour activity. The action catalog exposes Trace ID, Action ID, Correlation ID, lifecycle history, and authorized cancel/replay commands. Search accepts any of those identifiers.
+
+Selecting an action opens its operational details and attempt timeline. Each attempt shows its ordinal, start, failure, scheduled retry, error summary, next-attempt timestamp, runtime instance, and trace identifier when available. The grid's `Attempts` column remains the compact total; the timeline is the detailed execution history. Actions recorded before trace propagation was enabled remain visible with no Trace ID because Mule does not invent identifiers retroactively.
 
 ### Control Plane Samples
 

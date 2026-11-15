@@ -24,6 +24,7 @@ public sealed record ControlPlaneActionSummary
     public required EnvironmentId Environment { get; init; }
     public required ActionKey ActionKey { get; init; }
     public string Lane { get; init; }
+    public string TraceId { get; init; }
     public string CorrelationId { get; init; }
     public DurableActionStatus Status { get; init; }
     public int Attempts { get; init; }

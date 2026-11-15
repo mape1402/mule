@@ -6,6 +6,7 @@ using Mule.Lifecycle;
 
 internal sealed class ControlPlaneAgentLifecycleObserver : IMuleLifecycleObserver
 {
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly IControlPlaneJournal _journal;
     private readonly ControlPlaneJournalSignal _signal;
     private readonly ControlPlaneAgentIdentity _identity;
@@ -25,7 +26,7 @@ internal sealed class ControlPlaneAgentLifecycleObserver : IMuleLifecycleObserve
         ArgumentNullException.ThrowIfNull(lifecycleEvent);
         var payload = lifecycleEvent.Payload == null
             ? Array.Empty<byte>()
-            : JsonSerializer.SerializeToUtf8Bytes(lifecycleEvent.Payload, lifecycleEvent.Payload.GetType());
+            : JsonSerializer.SerializeToUtf8Bytes(lifecycleEvent.Payload, lifecycleEvent.Payload.GetType(), Json);
         await _journal.AppendAsync(new ControlPlaneEventEnvelope
         {
             EventId = Ulid.NewUlid(),

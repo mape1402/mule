@@ -2,6 +2,7 @@ namespace Mule.ControlPlane.Tests;
 
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -45,6 +46,8 @@ public sealed class ControlPlaneAgentResilienceTests
         Assert.Equal(2, journal.Appended.Count);
         Assert.Empty(journal.Appended[0].Payload);
         Assert.Contains("done", Encoding.UTF8.GetString(journal.Appended[1].Payload), StringComparison.Ordinal);
+        using (var payload = JsonDocument.Parse(journal.Appended[1].Payload))
+            Assert.Equal("done", payload.RootElement.GetProperty("value").GetString());
         Assert.Equal(identity, journal.Appended[0].Agent);
         Assert.Equal(ContractType.From("mule.actioncreated.v1"), journal.Appended[0].PayloadType);
         Assert.Equal("north", journal.Appended[0].Metadata["tenant"]);

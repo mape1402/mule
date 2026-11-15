@@ -11,7 +11,7 @@
     @Html.AntiForgeryToken()
     <header class="mcp-commandbar"><div><h1>Actions</h1><p>Search, inspect, cancel, and replay durable work.</p></div></header>
     <div class="mcp-grid-toolbar">
-        <label class="mcp-search"><span aria-hidden="true">&#128269;</span><input type="search" data-search placeholder="Search action, correlation, or ID" /></label>
+        <label class="mcp-search"><span aria-hidden="true">&#128269;</span><input type="search" data-search placeholder="Search action, trace, correlation, or ID" /></label>
         <select data-status aria-label="Status"><option value="">All statuses</option>@foreach (var status in Enum.GetNames<DurableActionStatus>()) { <option value="@status">@status</option> }</select>
         <button type="button" class="mcp-icon-button" data-refresh title="Refresh" aria-label="Refresh"><span aria-hidden="true">&#8635;</span></button>
     </div>
