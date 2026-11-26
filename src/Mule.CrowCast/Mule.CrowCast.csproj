@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.CrowCast</PackageId>
+    <Title>Mule Durable Actions CrowCast Recovery</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>CrowCast-backed reactive overflow, retry, deferral, and replica-failure recovery signals for Mule durable actions.</Description>
+    <PackageTags>$(PackageTags);crowcast;gossip;replicas;reactive-recovery;distributed</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mule.CrowCast.Tests" />
+    <InternalsVisibleTo Include="Mule.Benchmarks" />
+    <PackageReference Include="CrowCast" Version="1.1.0" />
+    <ProjectReference Include="..\Mule\Mule.csproj" />
+  </ItemGroup>
+
+</Project>
