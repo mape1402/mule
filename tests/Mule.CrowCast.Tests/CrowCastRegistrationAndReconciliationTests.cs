@@ -5,7 +5,6 @@ using global::CrowCast.Backends;
 using global::CrowCast.DependencyInjection;
 using global::CrowCast.Membership;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Mule.Configuration;
@@ -21,7 +20,6 @@ public sealed class CrowCastRegistrationAndReconciliationTests
         services.AddLogging();
         services.AddSingleton(Substitute.For<ICrowCastBackend>());
         var crowCast = services.AddCrowCast();
-        services.Replace(ServiceDescriptor.Singleton(Substitute.For<ICrowCast>()));
 
         services.AddMule(mule => mule.UseCrowCast(crowCast, options =>
         {
