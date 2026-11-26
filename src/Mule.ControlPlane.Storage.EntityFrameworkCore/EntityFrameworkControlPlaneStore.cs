@@ -265,7 +265,9 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
             var metadataMatches = _db.Events.AsNoTracking()
                 .Where(x => x.Metadata != null && x.Metadata.Contains(search))
                 .Select(x => x.ActionId);
-            source = source.Where(x => x.ActionKey.Contains(search)
+            source = source.Where(x => x.ServiceId.Contains(search)
+                || (x.InstanceId != null && x.InstanceId.Contains(search))
+                || x.ActionKey.Contains(search)
                 || (x.CorrelationId != null && x.CorrelationId.Contains(search))
                 || metadataMatches.Contains(x.ActionId)
                 || (hasActionId && x.ActionId == actionId));
@@ -607,6 +609,7 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         ActionId = value.ActionId,
         ServiceId = ServiceId.From(value.ServiceId),
         Environment = EnvironmentId.From(value.Environment),
+        InstanceId = InstanceId.From(value.InstanceId),
         ActionKey = ActionKey.From(value.ActionKey),
         Lane = value.Lane,
         TraceId = traceId,

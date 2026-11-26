@@ -36,13 +36,14 @@
     }
 
     const columnDefs = [
-        { field: 'actionKey', headerName: 'Action', pinned: 'left', minWidth: 155, flex: 1.25, cellRenderer: actionCell },
-        { field: 'traceId', headerName: 'Trace ID', minWidth: 120, flex: 1, cellRenderer: identifierCell },
-        { field: 'correlationId', headerName: 'Correlation ID', minWidth: 110, flex: .9, cellRenderer: identifierCell },
-        { field: 'actionId', headerName: 'Action ID', minWidth: 120, flex: 1, cellRenderer: identifierCell },
-        { field: 'status', width: 95, minWidth: 95, maxWidth: 105, cellRenderer: statusCell },
-        { field: 'attempts', width: 60, minWidth: 60, maxWidth: 70 },
-        { field: 'updatedOnUtc', headerName: 'Updated', width: 100, minWidth: 100, cellRenderer: updatedCell }
+        { field: 'actionKey', headerName: 'Action', pinned: 'left', minWidth: 130, flex: 1.05, cellRenderer: actionCell },
+        { field: 'serviceId', headerName: 'Service / Agent', minWidth: 140, flex: 1.1, cellRenderer: serviceAgentCell },
+        { field: 'traceId', headerName: 'Trace ID', minWidth: 110, flex: .9, cellRenderer: identifierCell },
+        { field: 'correlationId', headerName: 'Correlation ID', minWidth: 105, flex: .85, cellRenderer: identifierCell },
+        { field: 'actionId', headerName: 'Action ID', minWidth: 110, flex: .9, cellRenderer: identifierCell },
+        { field: 'status', width: 90, minWidth: 90, maxWidth: 100, cellRenderer: statusCell },
+        { field: 'attempts', width: 55, minWidth: 55, maxWidth: 65 },
+        { field: 'updatedOnUtc', headerName: 'Updated', width: 95, minWidth: 95, cellRenderer: updatedCell }
     ];
 
     const grid = agGrid.createGrid(gridHost, {
@@ -110,16 +111,7 @@
         replayButton.hidden = row.status !== 'Failed';
         cancelButton.hidden = row.status !== 'Pending';
         root.querySelector('[data-inspector-actions]').hidden = replayButton.hidden && cancelButton.hidden;
-        root.querySelector('[data-inspector-data]').innerHTML = [
-            ['Trace ID', row.traceId || '—', true],
-            ['Correlation ID', row.correlationId || '—', true],
-            ['Service', row.serviceId],
-            ['Environment', row.environment],
-            ['Lane', row.lane],
-            ['Attempts', row.attempts],
-            ['Next attempt', formatDate(row.nextAttemptOnUtc) || '—'],
-            ['Created', formatDate(row.createdOnUtc)]
-        ].map(item => `<div><dt>${item[0]}</dt><dd${item[2] ? ' class="mcp-id"' : ''} title="${escapeHtml(String(item[1] ?? '—'))}">${escapeHtml(String(item[1] ?? '—'))}</dd></div>`).join('');
+        renderInspectorData(row);
 
         const error = root.querySelector('[data-inspector-error]');
         error.hidden = !row.lastError;
@@ -227,6 +219,8 @@
         grid.resetRowHeights();
     });
     root.querySelector('[data-inspector-close]').addEventListener('click', closeInspector);
+    root.querySelector('[data-copy-action]').addEventListener('click', () => copyText(selected?.actionId, 'Action ID'));
+    root.querySelector('[data-copy-error]').addEventListener('click', () => copyText(selected?.lastError, 'Failure details'));
     root.querySelectorAll('[data-command]').forEach(button => button.addEventListener('click', () => command(button.dataset.command)));
     root.querySelectorAll('[data-dialog-close]').forEach(button => button.addEventListener('click', () => {
         pendingCommand = null;
@@ -248,12 +242,101 @@
 
     function actionCell(params) {
         if (!params.data) return '';
-        return `<div class="mule-action-cell"><strong>${escapeHtml(params.data.actionKey)}</strong><small>${escapeHtml(params.data.serviceId)} · ${escapeHtml(params.data.environment)}</small></div>`;
+        return `<div class="mule-action-cell"><strong>${escapeHtml(params.data.actionKey)}</strong><small>${escapeHtml(params.data.lane || 'default')}</small></div>`;
+    }
+
+    function serviceAgentCell(params) {
+        if (!params.data) return '';
+        const node = document.createElement('div');
+        node.className = 'mule-service-cell';
+        const content = document.createElement('span');
+        const service = document.createElement('strong');
+        service.textContent = params.data.serviceId || 'Unknown service';
+        const agent = document.createElement('small');
+        agent.textContent = `${params.data.instanceId || 'Unknown agent'} · ${params.data.environment || 'unknown'}`;
+        content.append(service, agent);
+        node.append(content);
+        if (params.data.instanceId) node.append(copyButton(params.data.instanceId, 'Agent ID'));
+        return node;
     }
 
     function identifierCell(params) {
+        const node = document.createElement('div');
+        node.className = 'mule-copy-cell';
         const value = params.value || '—';
-        return `<span class="mule-mono-cell" title="${escapeHtml(value)}">${escapeHtml(value)}</span>`;
+        const text = document.createElement('span');
+        text.className = 'mule-mono-cell';
+        text.title = value;
+        text.textContent = value;
+        node.append(text);
+        if (params.value) node.append(copyButton(params.value, params.colDef.headerName));
+        return node;
+    }
+
+    function copyButton(value, label) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'mule-copy-button';
+        button.title = `Copy ${label}`;
+        button.setAttribute('aria-label', `Copy ${label}`);
+        button.innerHTML = '<i class="bi bi-copy" aria-hidden="true"></i>';
+        button.addEventListener('click', event => {
+            event.stopPropagation();
+            copyText(value, label);
+        });
+        return button;
+    }
+
+    function renderInspectorData(row) {
+        const fields = [
+            ['Trace ID', row.traceId, true],
+            ['Correlation ID', row.correlationId, true],
+            ['Service', row.serviceId, false],
+            ['Agent ID', row.instanceId, true],
+            ['Environment', row.environment, false],
+            ['Lane', row.lane, false],
+            ['Attempts', row.attempts, false],
+            ['Next attempt', formatDate(row.nextAttemptOnUtc), false],
+            ['Created', formatDate(row.createdOnUtc), false]
+        ];
+        const container = root.querySelector('[data-inspector-data]');
+        container.replaceChildren(...fields.map(([label, rawValue, copyable]) => {
+            const value = String(rawValue ?? '—') || '—';
+            const item = document.createElement('div');
+            const term = document.createElement('dt');
+            term.textContent = label;
+            const line = document.createElement('span');
+            line.className = 'mule-metadata-value';
+            const description = document.createElement('dd');
+            description.textContent = value;
+            description.title = value;
+            if (copyable) description.className = 'mcp-id';
+            line.append(description);
+            if (copyable && rawValue) line.append(copyButton(String(rawValue), label));
+            item.append(term, line);
+            return item;
+        }));
+    }
+
+    async function copyText(value, label) {
+        if (!value) return;
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(String(value));
+            } else {
+                const field = document.createElement('textarea');
+                field.value = String(value);
+                field.style.position = 'fixed';
+                field.style.opacity = '0';
+                document.body.append(field);
+                field.select();
+                document.execCommand('copy');
+                field.remove();
+            }
+            showFeedback(`${label} copied.`);
+        } catch {
+            showFeedback(`Unable to copy ${label.toLowerCase()}.`, true);
+        }
     }
 
     function statusCell(params) {

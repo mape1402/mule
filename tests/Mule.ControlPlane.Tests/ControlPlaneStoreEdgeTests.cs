@@ -79,7 +79,7 @@ public sealed class ControlPlaneStoreEdgeTests
         await IngestAsync(provider, Event(identity, actionId, 1, ControlPlaneEventKind.ActionCreated,
             DateTimeOffset.UtcNow,
             correlationId: "correlation-77",
-            actionKey: ActionKey.From("billing.capture"),
+            actionKey: ActionKey.From("payments.capture"),
             lane: "priority",
             metadata: new Dictionary<string, string> { ["traceparent"] = traceParent }));
 
@@ -91,8 +91,9 @@ public sealed class ControlPlaneStoreEdgeTests
             new ControlPlaneActionQuery(Environment: identity.Environment),
             new ControlPlaneActionQuery(Status: DurableActionStatus.Pending),
             new ControlPlaneActionQuery(Lane: "priority"),
-            new ControlPlaneActionQuery(ActionKey: "billing.capture"),
+            new ControlPlaneActionQuery(ActionKey: "payments.capture"),
             new ControlPlaneActionQuery(Search: "billing"),
+            new ControlPlaneActionQuery(Search: "billing-1"),
             new ControlPlaneActionQuery(Search: traceContext.TraceId.ToHexString()),
             new ControlPlaneActionQuery(Search: "correlation-77"),
             new ControlPlaneActionQuery(Search: actionId.ToString()),
@@ -106,6 +107,7 @@ public sealed class ControlPlaneStoreEdgeTests
         Assert.Equal(1, normalized.Page);
         Assert.Equal(1, normalized.PageSize);
         Assert.Equal(traceContext.TraceId.ToHexString(), Assert.Single(normalized.Items).TraceId);
+        Assert.Equal(identity.InstanceId, Assert.Single(normalized.Items).InstanceId);
         Assert.Null(await queries.GetActionAsync(Ulid.NewUlid()));
         await Assert.ThrowsAsync<ArgumentNullException>(() => queries.GetActionsAsync(null).AsTask());
     }
