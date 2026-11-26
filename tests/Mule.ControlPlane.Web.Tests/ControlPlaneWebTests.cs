@@ -45,6 +45,7 @@ public sealed partial class ControlPlaneWebTests
             {
                 Assert.Contains("data-command-dialog", html);
                 Assert.DoesNotContain("<h1>Actions</h1>", html, StringComparison.Ordinal);
+                Assert.DoesNotContain("ag-theme-quartz.css", html, StringComparison.Ordinal);
             }
         }
     }
@@ -57,6 +58,8 @@ public sealed partial class ControlPlaneWebTests
             "..", "..", "..", "..", "..", "src", "Mule.ControlPlane.Web", "wwwroot"));
         var css = await File.ReadAllTextAsync(Path.Combine(webRoot, "css", "control-plane.css"));
         var compactCss = Whitespace().Replace(css, string.Empty);
+        var actionsCss = await File.ReadAllTextAsync(Path.Combine(webRoot, "css", "control-plane-actions.css"));
+        var compactActionsCss = Whitespace().Replace(actionsCss, string.Empty);
         var dashboard = await File.ReadAllTextAsync(Path.Combine(webRoot, "js", "control-plane-dashboard.js"));
         var actions = await File.ReadAllTextAsync(Path.Combine(webRoot, "js", "control-plane-actions.js"));
         var catalog = await File.ReadAllTextAsync(Path.Combine(webRoot, "js", "control-plane-catalog.js"));
@@ -67,14 +70,15 @@ public sealed partial class ControlPlaneWebTests
         Assert.Contains("value('--z-data-primary'", dashboard);
         Assert.Contains("new MutationObserver(renderTheme)", dashboard);
         Assert.Contains(".filter(item => item.value > 0)", dashboard);
-        Assert.Contains("theme: 'legacy'", actions);
+        Assert.Contains("agGrid.themeQuartz.withParams", actions);
         Assert.Contains("field: 'traceId'", actions);
         Assert.Contains("Attempt ${event.attempt", actions);
-        Assert.Contains("suppressHorizontalScroll: true", actions);
+        Assert.Contains("grid.sizeColumnsToFit()", actions);
         Assert.Contains("dialog.showModal()", actions);
         Assert.DoesNotContain("window.prompt", actions);
-        Assert.Contains(".mcp-inspector{position:absolute", compactCss);
-        Assert.Contains(".mcp-grid.ag-cell-value", compactCss);
+        Assert.Contains(".z-main:has(>.mule-actions-reference)", compactActionsCss);
+        Assert.Contains("grid-template-rows:autominmax(0,1fr)auto", compactActionsCss);
+        Assert.Contains(".mule-actions-workspace.inspector-open", compactActionsCss);
         Assert.Contains("theme:'legacy'", catalog);
     }
 
