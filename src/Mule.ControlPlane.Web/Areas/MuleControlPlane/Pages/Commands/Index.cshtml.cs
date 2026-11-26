@@ -25,7 +25,10 @@ public sealed class IndexModel(IControlPlaneQueryService queries, IOptions<MuleC
                 item.ResultOnUtc,
                 item.RequestedBy,
                 item.ErrorCode,
-                item.Message
+                item.Message,
+                RelatedActionId = item.RelatedActionId?.ToString(),
+                item.TraceId,
+                item.CorrelationId
             })
         });
     }

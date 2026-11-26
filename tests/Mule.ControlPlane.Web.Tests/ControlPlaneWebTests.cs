@@ -89,6 +89,7 @@ public sealed partial class ControlPlaneWebTests
         Assert.Contains("navigator.clipboard.writeText", actions);
         Assert.Contains("watchCommand", actions);
         Assert.Contains("Replay #", actions);
+        Assert.Contains("Durable status", actions);
         Assert.Contains("command pending. Waiting for an online agent.", actions);
         Assert.Contains("Attempt ${event.attempt", actions);
         Assert.Contains("grid.sizeColumnsToFit()", actions);
@@ -104,6 +105,9 @@ public sealed partial class ControlPlaneWebTests
         Assert.Contains(".mule-actions-workspace.inspector-open", compactActionsCss);
         Assert.Contains("agGrid.themeQuartz.withParams", catalog);
         Assert.Contains("grid.sizeColumnsToFit()", catalog);
+        Assert.Contains("field: 'traceId'", catalog);
+        Assert.Contains("relatedActionId", catalog);
+        Assert.Contains("navigator.clipboard.writeText", catalog);
         Assert.Contains(".z-main:has(>.mule-catalog-reference)", compactCatalogCss);
         Assert.Contains("grid-template-rows:autominmax(0,1fr)auto", compactCatalogCss);
         Assert.Contains(".z-main:has(>.mule-dashboard-reference)", compactDashboardCss);
@@ -273,7 +277,46 @@ public sealed partial class ControlPlaneWebTests
         Assert.Equal("Pending", result.GetProperty("status").GetString());
         await using var scope = application.Services.CreateAsyncScope();
         var pending = await scope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>().GetCommandsAsync();
-        Assert.Contains(pending, item => item.Kind == ControlPlaneCommandKind.ReplayAction);
+        var replay = Assert.Single(pending, item => item.Kind == ControlPlaneCommandKind.ReplayAction);
+        Assert.Equal(actionId, replay.RelatedActionId);
+        Assert.Equal("4bf92f3577b34da6a3ce929d0e0e4736", replay.TraceId);
+        Assert.Equal("invoice-42", replay.CorrelationId);
+
+        var commands = await application.GetTestClient().GetFromJsonAsync<JsonElement>("/operations/commands?handler=List");
+        var item = commands.GetProperty("items")[0];
+        Assert.Equal(actionId.ToString(), item.GetProperty("relatedActionId").GetString());
+        Assert.Equal(replay.TraceId, item.GetProperty("traceId").GetString());
+        Assert.Equal(replay.CorrelationId, item.GetProperty("correlationId").GetString());
+    }
+
+    [Fact]
+    public async Task ReplayedActionsUseOperationalStatusWithoutLosingDurableFailure()
+    {
+        await using var application = await CreateApplicationAsync();
+        var actionId = Ulid.NewUlid();
+        var replayId = Ulid.NewUlid();
+        await IngestActionAsync(application, actionId);
+        await using (var scope = application.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IControlPlaneIngestion>().IngestAsync(Identity(),
+            [
+                Event(actionId, 2, ControlPlaneEventKind.RetriesExhausted, DateTimeOffset.UtcNow,
+                    JsonSerializer.SerializeToUtf8Bytes(new { Error = "declined" })),
+                Event(actionId, 3, ControlPlaneEventKind.ReplayAccepted, DateTimeOffset.UtcNow.AddSeconds(1),
+                    JsonSerializer.SerializeToUtf8Bytes(new { ReplayActionId = replayId, ReplayRootActionId = actionId, ReplaySequence = 1 }))
+            ]);
+        }
+
+        var replayed = await application.GetTestClient().GetFromJsonAsync<JsonElement>(
+            "/operations/actions?handler=List&status=Replayed");
+        var failed = await application.GetTestClient().GetFromJsonAsync<JsonElement>(
+            "/operations/actions?handler=List&status=Failed");
+        var item = replayed.GetProperty("items")[0];
+
+        Assert.Equal("Replayed", item.GetProperty("status").GetString());
+        Assert.Equal("Failed", item.GetProperty("durableStatus").GetString());
+        Assert.Equal(replayId.ToString(), item.GetProperty("replayActionId").GetString());
+        Assert.Equal(0, failed.GetProperty("totalCount").GetInt64());
     }
 
     [Fact]

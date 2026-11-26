@@ -348,6 +348,11 @@ body:has(.mule-actions-reference) {
     color: var(--z-danger, #b42318);
 }
 
+.mcp-status[data-status="replayed"] {
+    background: color-mix(in srgb, var(--mule-primary) 13%, var(--mule-surface));
+    color: var(--mule-primary);
+}
+
 .mcp-status[data-status="pending"],
 .mcp-status[data-status="locked"] {
     background: var(--z-warning-soft, #fef3c7);
