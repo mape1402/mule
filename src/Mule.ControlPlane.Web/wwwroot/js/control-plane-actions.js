@@ -105,6 +105,11 @@
         root.querySelector('[data-inspector-action]').textContent = row.actionKey;
         root.querySelector('[data-inspector-id]').textContent = row.actionId;
         root.querySelector('[data-inspector-updated]').textContent = formatRelativeDate(row.updatedOnUtc);
+        const replayButton = root.querySelector('[data-command="replay"]');
+        const cancelButton = root.querySelector('[data-command="cancel"]');
+        replayButton.hidden = row.status !== 'Failed';
+        cancelButton.hidden = row.status !== 'Pending';
+        root.querySelector('[data-inspector-actions]').hidden = replayButton.hidden && cancelButton.hidden;
         root.querySelector('[data-inspector-data]').innerHTML = [
             ['Trace ID', row.traceId || '—', true],
             ['Correlation ID', row.correlationId || '—', true],
@@ -232,13 +237,11 @@
         if (['all', 'actions'].includes(event.detail?.scope)) reload();
     });
 
-    const refreshTimer = window.setInterval(reload, 15000);
     const themeObserver = new MutationObserver(() => grid.setGridOption('theme', theme()));
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-zoorce-theme'] });
     window.addEventListener('pagehide', () => {
         clearTimeout(searchTimer);
         clearTimeout(fitTimer);
-        clearInterval(refreshTimer);
         themeObserver.disconnect();
         grid.destroy();
     });

@@ -2,127 +2,201 @@
     const root = document.querySelector('[data-mcp-dashboard]');
     if (!root || !window.echarts) return;
 
-    const charts = {
-        activity: echarts.init(document.getElementById('mcpActivityChart')),
-        status: echarts.init(document.getElementById('mcpStatusChart')),
-        lanes: echarts.init(document.getElementById('mcpLaneChart')),
-        failures: echarts.init(document.getElementById('mcpFailureChart'))
+    const chartNodes = {
+        activity: document.getElementById('mcpActivityChart'),
+        status: document.getElementById('mcpStatusChart'),
+        lanes: document.getElementById('mcpLaneChart'),
+        failures: document.getElementById('mcpFailureChart')
     };
-    const pairs = value => Object.entries(value || {});
+    const charts = Object.fromEntries(Object.entries(chartNodes).map(([key, node]) => [key, echarts.init(node)]));
+    const updated = root.querySelector('[data-dashboard-updated]');
+    const refresh = root.querySelector('[data-refresh]');
     let currentData;
+    let request;
 
-    function theme() {
-        const styles = getComputedStyle(root);
-        const value = (name, fallback) => styles.getPropertyValue(name).trim() || fallback;
-        const text = value('--z-text', '#15251f');
-        const muted = value('--z-muted', '#52675e');
-        const border = value('--z-border', '#d6e2dc');
-        const surface = value('--z-elevated', '#fff');
-        const primary = value('--z-primary', '#087a57');
+    function value(name, fallback) {
+        return getComputedStyle(root).getPropertyValue(name).trim() || fallback;
+    }
 
+    function visualTheme() {
         return {
-            text,
-            palette: [
-                value('--z-data-primary', primary),
-                value('--z-data-secondary', '#2474c6'),
-                value('--z-data-tertiary', '#d49a19'),
-                value('--z-data-quaternary', '#c64055'),
-                value('--z-data-quinary', '#7a5fc8')
-            ],
-            textStyle: { color: text },
+            text: value('--z-text', '#15251f'),
+            muted: value('--z-muted', '#52675e'),
+            border: value('--z-border', '#d6e2dc'),
+            surface: value('--z-elevated', '#fff'),
+            primary: value('--z-primary', '#087a57'),
+            info: value('--z-info', '#2474c6'),
+            warning: value('--z-warning', '#a16207'),
+            success: value('--z-success', '#087a57'),
+            danger: value('--z-danger', '#b42318')
+        };
+    }
+
+    function baseOption(colors) {
+        return {
+            animationDuration: 350,
+            textStyle: { color: colors.text, fontFamily: 'Inter, Segoe UI, sans-serif', fontSize: 9 },
             tooltip: {
-                backgroundColor: surface,
-                borderColor: border,
-                textStyle: { color: text }
-            },
-            axis: {
-                axisLabel: { color: muted },
-                axisLine: { lineStyle: { color: border } },
-                axisTick: { lineStyle: { color: border } },
-                splitLine: { lineStyle: { color: border, opacity: .65 } }
+                trigger: 'axis',
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                textStyle: { color: colors.text, fontSize: 9 },
+                extraCssText: 'box-shadow:0 8px 24px rgba(0,0,0,.12);border-radius:7px;'
             }
+        };
+    }
+
+    function axis(colors) {
+        return {
+            axisLabel: { color: colors.muted, fontSize: 8, hideOverlap: true },
+            axisLine: { lineStyle: { color: colors.border } },
+            axisTick: { show: false },
+            splitLine: { lineStyle: { color: colors.border, opacity: .58 } }
+        };
+    }
+
+    function emptyOption(colors, message) {
+        return {
+            ...baseOption(colors),
+            title: {
+                text: message,
+                left: 'center',
+                top: 'middle',
+                textStyle: { color: colors.muted, fontSize: 10, fontWeight: 500 }
+            },
+            series: []
         };
     }
 
     function render(data) {
         if (!data) return;
-
-        const colors = theme();
+        const colors = visualTheme();
         root.querySelectorAll('[data-metric]').forEach(node => {
             node.textContent = Number(data[node.dataset.metric] || 0).toLocaleString();
         });
 
         const activity = data.activity || [];
-        charts.activity.setOption({
-            color: colors.palette,
-            textStyle: colors.textStyle,
-            tooltip: { ...colors.tooltip, trigger: 'axis' },
+        charts.activity.setOption(activity.length ? {
+            ...baseOption(colors),
+            color: [colors.primary, colors.success, colors.danger, colors.warning],
+            grid: { left: 44, right: 16, top: 34, bottom: 26 },
             legend: {
-                data: ['Created', 'Completed', 'Failed', 'Cancelled'],
-                textStyle: { color: colors.text }
+                top: 1,
+                right: 12,
+                itemWidth: 13,
+                itemHeight: 6,
+                textStyle: { color: colors.muted, fontSize: 8 }
             },
             xAxis: {
-                ...colors.axis,
+                ...axis(colors),
                 type: 'category',
+                boundaryGap: false,
                 data: activity.map(item => new Date(item.bucketOnUtc).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
             },
-            yAxis: { ...colors.axis, type: 'value' },
+            yAxis: { ...axis(colors), type: 'value', minInterval: 1 },
             series: [
                 ['Created', 'created'],
                 ['Completed', 'completed'],
                 ['Failed', 'failed'],
                 ['Cancelled', 'cancelled']
-            ].map(item => ({
-                name: item[0],
+            ].map(([name, key], index) => ({
+                name,
                 type: 'line',
                 showSymbol: false,
-                data: activity.map(point => point[item[1]])
+                smooth: .2,
+                lineStyle: { width: index === 0 ? 2 : 1.5 },
+                areaStyle: index === 0 ? { opacity: .07 } : undefined,
+                emphasis: { focus: 'series' },
+                data: activity.map(point => point[key])
             }))
-        }, { notMerge: true });
+        } : emptyOption(colors, 'No action activity during the last 24 hours'), { notMerge: true });
 
-        const statuses = ['pending', 'locked', 'completed', 'failed', 'cancelled']
-            .map(name => ({ name, value: data[name] || 0 }))
-            .filter(item => item.value > 0);
-        charts.status.setOption({
-            color: colors.palette,
-            textStyle: colors.textStyle,
-            tooltip: { ...colors.tooltip, trigger: 'item' },
+        const statusItems = [
+            ['Pending', data.pending, colors.warning],
+            ['Executing', data.locked, colors.info],
+            ['Completed', data.completed, colors.success],
+            ['Failed', data.failed, colors.danger],
+            ['Cancelled', data.cancelled, colors.muted]
+        ].filter(item => Number(item[1]) > 0);
+        const statusTotal = statusItems.reduce((total, item) => total + Number(item[1]), 0);
+        charts.status.setOption(statusItems.length ? {
+            ...baseOption(colors),
+            title: {
+                text: statusTotal.toLocaleString(),
+                subtext: 'Total actions',
+                left: 'center',
+                top: '39%',
+                textStyle: { color: colors.text, fontSize: 18, fontWeight: 700 },
+                subtextStyle: { color: colors.muted, fontSize: 8 }
+            },
+            tooltip: { ...baseOption(colors).tooltip, trigger: 'item', formatter: '{b}<br/><strong>{c}</strong> ({d}%)' },
+            legend: {
+                bottom: 5,
+                left: 'center',
+                itemWidth: 8,
+                itemHeight: 8,
+                textStyle: { color: colors.muted, fontSize: 8 }
+            },
             series: [{
                 type: 'pie',
-                radius: ['45%', '72%'],
-                avoidLabelOverlap: true,
-                label: { color: colors.text },
-                data: statuses
+                radius: ['50%', '72%'],
+                center: ['50%', '44%'],
+                minAngle: 3,
+                label: { show: false },
+                itemStyle: { borderColor: colors.surface, borderWidth: 2 },
+                data: statusItems.map(([name, count, color]) => ({ name, value: count, itemStyle: { color } }))
             }]
-        }, { notMerge: true });
+        } : emptyOption(colors, 'No projected actions'), { notMerge: true });
 
-        const lanes = pairs(data.backlogByLane);
-        charts.lanes.setOption({
-            color: colors.palette,
-            textStyle: colors.textStyle,
-            tooltip: { ...colors.tooltip, trigger: 'axis' },
-            xAxis: { ...colors.axis, type: 'value' },
-            yAxis: { ...colors.axis, type: 'category', data: lanes.map(item => item[0]) },
-            series: [{ type: 'bar', data: lanes.map(item => item[1]) }]
-        }, { notMerge: true });
+        renderBars(charts.lanes, Object.entries(data.backlogByLane || {}), colors, colors.primary, 'No pending work');
+        renderBars(charts.failures, Object.entries(data.failuresByActionKey || {}).slice(0, 10), colors, colors.danger, 'No terminal failures');
+    }
 
-        const failures = pairs(data.failuresByActionKey).slice(0, 10);
-        charts.failures.setOption({
-            color: colors.palette,
-            textStyle: colors.textStyle,
-            tooltip: { ...colors.tooltip, trigger: 'axis' },
-            xAxis: { ...colors.axis, type: 'value' },
-            yAxis: { ...colors.axis, type: 'category', data: failures.map(item => item[0]) },
-            series: [{ type: 'bar', data: failures.map(item => item[1]) }]
+    function renderBars(chart, entries, colors, tone, emptyMessage) {
+        if (!entries.length) {
+            chart.setOption(emptyOption(colors, emptyMessage), { notMerge: true });
+            return;
+        }
+
+        const sorted = entries.sort((left, right) => Number(left[1]) - Number(right[1]));
+        chart.setOption({
+            ...baseOption(colors),
+            grid: { left: 12, right: 30, top: 8, bottom: 12, containLabel: true },
+            xAxis: { ...axis(colors), type: 'value', minInterval: 1, splitNumber: 4 },
+            yAxis: {
+                ...axis(colors),
+                type: 'category',
+                data: sorted.map(item => item[0]),
+                axisLabel: { color: colors.muted, fontSize: 8, width: 115, overflow: 'truncate' }
+            },
+            series: [{
+                type: 'bar',
+                barMaxWidth: 13,
+                itemStyle: { color: tone, borderRadius: [0, 3, 3, 0] },
+                label: { show: true, position: 'right', color: colors.muted, fontSize: 8 },
+                data: sorted.map(item => item[1])
+            }]
         }, { notMerge: true });
     }
 
     async function load() {
-        const response = await fetch(root.dataset.source, { headers: { Accept: 'application/json' } });
-        if (!response.ok) return;
-
-        currentData = await response.json();
-        render(currentData);
+        request?.abort();
+        request = new AbortController();
+        refresh?.classList.add('is-loading');
+        try {
+            const response = await fetch(root.dataset.source, {
+                headers: { Accept: 'application/json' },
+                signal: request.signal
+            });
+            if (!response.ok) throw new Error('Dashboard unavailable');
+            currentData = await response.json();
+            render(currentData);
+            updated.textContent = `Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+        } catch (error) {
+            if (error.name !== 'AbortError') updated.textContent = 'Dashboard data is unavailable';
+        } finally {
+            refresh?.classList.remove('is-loading');
+        }
     }
 
     function renderTheme() {
@@ -130,18 +204,22 @@
         Object.values(charts).forEach(chart => chart.resize());
     }
 
-    root.querySelector('[data-refresh]')?.addEventListener('click', load);
+    refresh?.addEventListener('click', load);
     window.addEventListener('mule:control-plane:changed', event => {
-        if (['all', 'dashboard', 'actions'].includes(event.detail?.scope)) load();
+        if (['all', 'dashboard'].includes(event.detail?.scope)) load();
     });
     document.addEventListener('zoorce:theme-preset-change', renderTheme);
     document.addEventListener('zoorce:theme-change', renderTheme);
     document.addEventListener('zoorce:theme-changed', renderTheme);
-    new MutationObserver(renderTheme).observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['data-zoorce-theme']
-    });
-    window.addEventListener('resize', () => Object.values(charts).forEach(chart => chart.resize()));
-    window.setInterval(load, 15000);
+    const themeObserver = new MutationObserver(renderTheme);
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-zoorce-theme'] });
+    const sizeObserver = new ResizeObserver(() => Object.values(charts).forEach(chart => chart.resize()));
+    sizeObserver.observe(root);
+    window.addEventListener('pagehide', () => {
+        request?.abort();
+        themeObserver.disconnect();
+        sizeObserver.disconnect();
+        Object.values(charts).forEach(chart => chart.dispose());
+    }, { once: true });
     load();
 })();

@@ -543,6 +543,11 @@ body:has(.mule-actions-reference) {
     background: var(--mule-surface);
 }
 
+.mule-inspector-actions[hidden],
+.mule-inspector-actions button[hidden] {
+    display: none;
+}
+
 .mule-inspector-actions button {
     min-width: 0;
 }
