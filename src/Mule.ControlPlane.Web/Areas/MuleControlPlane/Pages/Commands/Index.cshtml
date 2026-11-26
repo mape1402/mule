@@ -2,6 +2,36 @@
 @using System.Text.Json
 @model Mule.ControlPlane.Web.Areas.MuleControlPlane.Pages.Commands.IndexModel
 @{ ViewData["Title"] = "Commands"; }
-@section Head { <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/styles/ag-grid.css" /><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/styles/ag-theme-quartz.css" /><link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" /> }
-<main class="mcp-catalog" data-mcp-simple-grid data-kind="commands" data-source="@Url.Page(null, "List")"><header class="mcp-commandbar"><div><h1>Commands</h1><p>Replay and cancellation audit trail.</p></div><button type="button" class="mcp-icon-button" data-refresh title="Refresh" aria-label="Refresh">&#8635;</button></header><div id="mcpSimpleGrid" class="ag-theme-quartz mcp-grid mcp-grid-full" aria-label="Control Plane commands"></div></main>
-@section Scripts { <script>window.MuleControlPlane = { hubPath: @Html.Raw(JsonSerializer.Serialize(Model.LiveHubPath)) };</script><script src="https://cdn.jsdelivr.net/npm/@@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script><script src="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/dist/ag-grid-community.min.js"></script><script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-live.js" asp-append-version="true"></script><script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-catalog.js" asp-append-version="true"></script> }
+@section Head {
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane-catalog.css" asp-append-version="true" />
+}
+<main class="mule-catalog-reference" data-mcp-simple-grid data-kind="commands" data-source="@Url.Page(null, "List")">
+    <section class="mule-catalog-surface" aria-label="Control Plane commands data grid">
+        <div class="mule-catalog-toolbar">
+            <label class="mule-catalog-search"><span aria-hidden="true">&#8981;</span><input type="search" data-grid-search placeholder="Search command, service, operator, or message" aria-label="Search commands" autocomplete="off" /></label>
+            <div class="mule-catalog-tabs" role="group" aria-label="Command status filter">
+                <button type="button" data-status-value="" aria-pressed="true">All</button>
+                <button type="button" data-status-value="Pending" aria-pressed="false">Pending</button>
+                <button type="button" data-status-value="Dispatched" aria-pressed="false">Dispatched</button>
+                <button type="button" data-status-value="Completed" aria-pressed="false">Completed</button>
+                <button type="button" data-status-value="Failed" aria-pressed="false">Failed</button>
+                <button type="button" data-status-value="Rejected" aria-pressed="false">Rejected</button>
+            </div>
+            <div class="mule-catalog-toolbar-end">
+                <button type="button" class="mule-catalog-icon" data-refresh title="Refresh" aria-label="Refresh">&#8635;</button>
+                <button type="button" class="mule-catalog-icon" data-density title="Toggle density" aria-label="Toggle density">&#8645;</button>
+                <button type="button" class="mule-catalog-icon" data-fit-columns title="Fit columns" aria-label="Fit columns">&#8596;</button>
+            </div>
+        </div>
+        <div id="mcpSimpleGrid" aria-label="Control Plane commands"></div>
+        <footer class="mule-catalog-footer"><span class="mule-catalog-live"><i></i>Live updates</span><span data-grid-count aria-live="polite">0 commands</span></footer>
+    </section>
+</main>
+@section Scripts {
+    <script>window.MuleControlPlane = { hubPath: @Html.Raw(JsonSerializer.Serialize(Model.LiveHubPath)) };</script>
+    <script src="https://cdn.jsdelivr.net/npm/@@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/dist/ag-grid-community.min.js"></script>
+    <script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-live.js" asp-append-version="true"></script>
+    <script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-catalog.js" asp-append-version="true"></script>
+}

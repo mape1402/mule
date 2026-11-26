@@ -41,12 +41,17 @@ public sealed partial class ControlPlaneWebTests
             Assert.Contains("Mule Operations", html);
             Assert.Contains("zoorce", html, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("/_content/Mule.DurableActions.ControlPlane.Web/", html);
+            Assert.DoesNotContain($"<h1>{(path == "/operations" ? "Dashboard" : path.Split('/').Last().ToUpperInvariant()[0] + path.Split('/').Last()[1..])}</h1>", html, StringComparison.OrdinalIgnoreCase);
             if (path == "/operations/actions")
             {
                 Assert.Contains("data-command-dialog", html);
-                Assert.DoesNotContain("<h1>Actions</h1>", html, StringComparison.Ordinal);
-                Assert.DoesNotContain("ag-theme-quartz.css", html, StringComparison.Ordinal);
             }
+            if (path is "/operations/actions" or "/operations/agents" or "/operations/commands")
+                Assert.DoesNotContain("ag-theme-quartz.css", html, StringComparison.Ordinal);
+            if (path is "/operations/agents" or "/operations/commands")
+                Assert.Contains("mule-catalog-surface", html, StringComparison.Ordinal);
+            if (path == "/operations")
+                Assert.Contains("mule-dashboard-charts", html, StringComparison.Ordinal);
         }
     }
 
@@ -60,26 +65,44 @@ public sealed partial class ControlPlaneWebTests
         var compactCss = Whitespace().Replace(css, string.Empty);
         var actionsCss = await File.ReadAllTextAsync(Path.Combine(webRoot, "css", "control-plane-actions.css"));
         var compactActionsCss = Whitespace().Replace(actionsCss, string.Empty);
+        var catalogCss = await File.ReadAllTextAsync(Path.Combine(webRoot, "css", "control-plane-catalog.css"));
+        var compactCatalogCss = Whitespace().Replace(catalogCss, string.Empty);
+        var dashboardCss = await File.ReadAllTextAsync(Path.Combine(webRoot, "css", "control-plane-dashboard.css"));
+        var compactDashboardCss = Whitespace().Replace(dashboardCss, string.Empty);
         var dashboard = await File.ReadAllTextAsync(Path.Combine(webRoot, "js", "control-plane-dashboard.js"));
         var actions = await File.ReadAllTextAsync(Path.Combine(webRoot, "js", "control-plane-actions.js"));
         var catalog = await File.ReadAllTextAsync(Path.Combine(webRoot, "js", "control-plane-catalog.js"));
+        var live = await File.ReadAllTextAsync(Path.Combine(webRoot, "js", "control-plane-live.js"));
 
         Assert.Contains("--ag-data-background-color:var(--z-surface", compactCss);
         Assert.Contains("--ag-header-foreground-color:var(--z-text", compactCss);
         Assert.Contains(":root[data-zoorce-theme=\"dark\"].mcp-grid", compactCss);
-        Assert.Contains("value('--z-data-primary'", dashboard);
+        Assert.Contains("visualTheme()", dashboard);
         Assert.Contains("new MutationObserver(renderTheme)", dashboard);
-        Assert.Contains(".filter(item => item.value > 0)", dashboard);
+        Assert.Contains("new ResizeObserver", dashboard);
         Assert.Contains("agGrid.themeQuartz.withParams", actions);
         Assert.Contains("field: 'traceId'", actions);
         Assert.Contains("Attempt ${event.attempt", actions);
         Assert.Contains("grid.sizeColumnsToFit()", actions);
         Assert.Contains("dialog.showModal()", actions);
+        Assert.Contains("row.status !== 'Failed'", actions);
+        Assert.Contains("row.status !== 'Pending'", actions);
         Assert.DoesNotContain("window.prompt", actions);
+        Assert.DoesNotContain("setInterval", actions);
+        Assert.DoesNotContain("setInterval", catalog);
+        Assert.DoesNotContain("setInterval", dashboard);
         Assert.Contains(".z-main:has(>.mule-actions-reference)", compactActionsCss);
         Assert.Contains("grid-template-rows:autominmax(0,1fr)auto", compactActionsCss);
         Assert.Contains(".mule-actions-workspace.inspector-open", compactActionsCss);
-        Assert.Contains("theme:'legacy'", catalog);
+        Assert.Contains("agGrid.themeQuartz.withParams", catalog);
+        Assert.Contains("grid.sizeColumnsToFit()", catalog);
+        Assert.Contains(".z-main:has(>.mule-catalog-reference)", compactCatalogCss);
+        Assert.Contains("grid-template-rows:autominmax(0,1fr)auto", compactCatalogCss);
+        Assert.Contains(".z-main:has(>.mule-dashboard-reference)", compactDashboardCss);
+        Assert.Contains("grid-template-areas:\"activityactivitystatus\"\"backlogfailuresfailures\"", compactDashboardCss);
+        Assert.Contains("constpending=newMap()", Whitespace().Replace(live, string.Empty));
+        Assert.Contains("pending.values()", live);
+        Assert.Contains("connection.stop()", live);
     }
 
     [Fact]

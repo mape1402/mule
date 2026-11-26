@@ -3,24 +3,58 @@
 @model Mule.ControlPlane.Web.Areas.MuleControlPlane.Pages.Dashboard.IndexModel
 @{
     ViewData["Title"] = "Dashboard";
-    var metrics = new[] { ("pending", "Pending"), ("locked", "Executing"), ("completed", "Completed"), ("failed", "Failed"), ("cancelled", "Cancelled"), ("connectedInstances", "Connected") };
+    var metrics = new[]
+    {
+        ("pending", "Pending", "clock", "Awaiting execution"),
+        ("locked", "Executing", "activity", "Owned by a runtime"),
+        ("completed", "Completed", "check2-circle", "Terminal success"),
+        ("failed", "Failed", "exclamation-circle", "Needs attention"),
+        ("cancelled", "Cancelled", "slash-circle", "Stopped by request"),
+        ("connectedInstances", "Connected", "hdd-network", "Runtime instances")
+    };
 }
-@section Head { <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" /> }
-<main class="mcp-dashboard" data-mcp-dashboard data-source="@Url.Page(null, "Snapshot")">
-    <header class="mcp-commandbar">
-        <div><h1>Durable actions</h1><p>Operational state across registered Mule runtimes.</p></div>
-        <button type="button" class="mcp-icon-button" data-refresh title="Refresh" aria-label="Refresh"><span aria-hidden="true">&#8635;</span></button>
-    </header>
-    <section class="mcp-metrics" aria-live="polite">
-        @foreach (var metric in metrics) {
-            <article class="mcp-metric"><span>@metric.Item2</span><strong data-metric="@metric.Item1">0</strong></article>
+@section Head {
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane-dashboard.css" asp-append-version="true" />
+}
+<main class="mule-dashboard-reference" data-mcp-dashboard data-source="@Url.Page(null, "Snapshot")">
+    <div class="mule-dashboard-toolbar">
+        <div class="mule-dashboard-signal">
+            <span class="mule-dashboard-pulse" aria-hidden="true"></span>
+            <strong>Live operations</strong>
+            <small data-dashboard-updated>Loading current state</small>
+        </div>
+        <button type="button" class="mule-dashboard-refresh" data-refresh title="Refresh dashboard" aria-label="Refresh dashboard"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i></button>
+    </div>
+
+    <section class="mule-dashboard-metrics" aria-label="Durable action metrics" aria-live="polite">
+        @foreach (var metric in metrics)
+        {
+            <article class="mule-dashboard-metric metric-@metric.Item1">
+                <span class="mule-dashboard-metric-icon"><i class="bi bi-@metric.Item3" aria-hidden="true"></i></span>
+                <div><span>@metric.Item2</span><strong data-metric="@metric.Item1">0</strong><small>@metric.Item4</small></div>
+            </article>
         }
     </section>
-    <section class="mcp-chart-grid">
-        <div class="mcp-chart"><header><h2>Activity</h2><span>Last 24 hours</span></header><div id="mcpActivityChart" aria-label="Durable action activity"></div></div>
-        <div class="mcp-chart"><header><h2>Current status</h2><span>All projected actions</span></header><div id="mcpStatusChart" aria-label="Current durable action status"></div></div>
-        <div class="mcp-chart"><header><h2>Backlog by lane</h2><span>Pending and executing</span></header><div id="mcpLaneChart" aria-label="Backlog grouped by lane"></div></div>
-        <div class="mcp-chart"><header><h2>Failures by action</h2><span>Terminal failures</span></header><div id="mcpFailureChart" aria-label="Failures grouped by action"></div></div>
+
+    <section class="mule-dashboard-charts" aria-label="Operational charts">
+        <article class="mule-dashboard-panel panel-activity">
+            <header><div><h2>Action activity</h2><p>Created and terminal transitions during the last 24 hours.</p></div><span>24h</span></header>
+            <div id="mcpActivityChart" aria-label="Durable action activity"></div>
+        </article>
+        <article class="mule-dashboard-panel panel-status">
+            <header><div><h2>Current status</h2><p>Distribution across projected actions.</p></div></header>
+            <div id="mcpStatusChart" aria-label="Current durable action status"></div>
+        </article>
+        <article class="mule-dashboard-panel panel-backlog">
+            <header><div><h2>Backlog by lane</h2><p>Pending and executing work.</p></div></header>
+            <div id="mcpLaneChart" aria-label="Backlog grouped by lane"></div>
+        </article>
+        <article class="mule-dashboard-panel panel-failures">
+            <header><div><h2>Failures by action</h2><p>Action keys with terminal failures.</p></div><span>Top 10</span></header>
+            <div id="mcpFailureChart" aria-label="Failures grouped by action"></div>
+        </article>
     </section>
 </main>
 @section Scripts {
