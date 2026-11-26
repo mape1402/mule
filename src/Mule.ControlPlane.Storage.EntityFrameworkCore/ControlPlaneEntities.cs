@@ -30,6 +30,10 @@ public sealed class ControlPlaneActionProjection
     public string ActionKey { get; set; }
     public string Lane { get; set; }
     public string CorrelationId { get; set; }
+    public Ulid? ReplayOfActionId { get; set; }
+    public Ulid? ReplayRootActionId { get; set; }
+    public Ulid? ReplayActionId { get; set; }
+    public int? ReplaySequence { get; set; }
     public DurableActionStatus Status { get; set; }
     public int Attempts { get; set; }
     public string LastError { get; set; }

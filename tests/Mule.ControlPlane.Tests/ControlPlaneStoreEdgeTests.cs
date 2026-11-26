@@ -113,6 +113,49 @@ public sealed class ControlPlaneStoreEdgeTests
     }
 
     [Fact]
+    public async Task ReplayLineageProjectsAndSearchesBothSides()
+    {
+        await using var provider = CreateProvider();
+        var identity = Identity();
+        var sourceId = Ulid.NewUlid();
+        var replayId = Ulid.NewUlid();
+        var now = DateTimeOffset.UtcNow;
+        await IngestAsync(provider,
+            Event(identity, sourceId, 1, ControlPlaneEventKind.ActionCreated, now,
+                actionKey: ActionKey.From("billing.capture")),
+            Event(identity, sourceId, 2, ControlPlaneEventKind.ReplayAccepted, now.AddSeconds(1),
+                JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    ReplayActionId = replayId,
+                    ReplayRootActionId = sourceId,
+                    ReplaySequence = 1
+                }), actionKey: ActionKey.From("billing.capture")),
+            Event(identity, replayId, 3, ControlPlaneEventKind.ActionCreated, now.AddSeconds(2),
+                actionKey: ActionKey.From("billing.capture"),
+                metadata: new Dictionary<string, string>
+                {
+                    [MuleReplayMetadata.SourceActionId] = sourceId.ToString(),
+                    [MuleReplayMetadata.RootActionId] = sourceId.ToString(),
+                    [MuleReplayMetadata.Sequence] = "1"
+                }));
+
+        await using var scope = provider.CreateAsyncScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>();
+        var source = await queries.GetActionAsync(sourceId);
+        var replay = await queries.GetActionAsync(replayId);
+        var bySource = await queries.GetActionsAsync(new ControlPlaneActionQuery(Search: sourceId.ToString()));
+        var byReplay = await queries.GetActionsAsync(new ControlPlaneActionQuery(Search: replayId.ToString()));
+
+        Assert.Equal(replayId, source.ReplayActionId);
+        Assert.Equal(sourceId, source.ReplayRootActionId);
+        Assert.Equal(sourceId, replay.ReplayOfActionId);
+        Assert.Equal(sourceId, replay.ReplayRootActionId);
+        Assert.Equal(1, replay.ReplaySequence);
+        Assert.Equal(2, bySource.TotalCount);
+        Assert.Equal(2, byReplay.TotalCount);
+    }
+
+    [Fact]
     public async Task HeartbeatsUpdateAgentsAndDashboardFilters()
     {
         await using var provider = CreateProvider(options => options.AgentOfflineAfter = TimeSpan.Zero);
