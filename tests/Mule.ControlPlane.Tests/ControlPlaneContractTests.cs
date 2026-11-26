@@ -10,6 +10,7 @@ public sealed class ControlPlaneContractTests
             ActionId = Ulid.NewUlid(),
             ServiceId = ServiceId.From("contracts"),
             Environment = EnvironmentId.From("tests"),
+            InstanceId = InstanceId.From("contracts-1"),
             ActionKey = ActionKey.From("contracts.action"),
             CreatedOnUtc = DateTimeOffset.UtcNow,
             UpdatedOnUtc = DateTimeOffset.UtcNow

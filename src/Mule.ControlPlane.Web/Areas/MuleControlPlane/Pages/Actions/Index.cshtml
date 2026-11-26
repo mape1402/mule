@@ -3,6 +3,7 @@
 @model Mule.ControlPlane.Web.Areas.MuleControlPlane.Pages.Actions.IndexModel
 @{ ViewData["Title"] = "Actions"; }
 @section Head {
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
     <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" />
     <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane-actions.css" asp-append-version="true" />
 }
@@ -13,7 +14,7 @@
             <div class="mule-grid-commandbar">
                 <label class="mule-search-box">
                     <span aria-hidden="true">&#8981;</span>
-                    <input type="search" data-search placeholder="Search action, trace, correlation, or ID" aria-label="Search actions" autocomplete="off" />
+                    <input type="search" data-search placeholder="Search action, service, agent, trace, correlation, or ID" aria-label="Search actions" autocomplete="off" />
                 </label>
                 <div class="mule-status-tabs" role="group" aria-label="Status filter">
                     <button type="button" data-status-value="" aria-pressed="true">All</button>
@@ -37,7 +38,7 @@
         </section>
         <aside class="mule-action-inspector" data-inspector aria-label="Action inspector" aria-hidden="true" inert>
             <header class="mule-inspector-head">
-                <div><span class="mule-eyebrow">Action inspector</span><h2 data-inspector-action>Select an action</h2><small class="mcp-id" data-inspector-id></small></div>
+                <div><span class="mule-eyebrow">Action inspector</span><h2 data-inspector-action>Select an action</h2><div class="mule-copy-line"><small class="mcp-id" data-inspector-id></small><button type="button" class="mule-copy-button" data-copy-action title="Copy action ID" aria-label="Copy action ID"><i class="bi bi-copy" aria-hidden="true"></i></button></div></div>
                 <button type="button" class="mule-icon-button" data-inspector-close aria-label="Close inspector">&#10005;</button>
             </header>
             <div class="mule-inspector-content">
@@ -48,6 +49,7 @@
                 </section>
                 <details class="mule-error" data-inspector-error hidden>
                     <summary>Failure details</summary>
+                    <div class="mule-error-tools"><button type="button" class="mule-copy-button" data-copy-error title="Copy failure details" aria-label="Copy failure details"><i class="bi bi-copy" aria-hidden="true"></i></button></div>
                     <pre data-inspector-error-text></pre>
                 </details>
                 <section class="mule-inspector-section" aria-labelledby="mcp-timeline-title">

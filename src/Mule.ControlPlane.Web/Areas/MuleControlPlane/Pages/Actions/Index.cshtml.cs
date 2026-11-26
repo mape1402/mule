@@ -131,6 +131,7 @@ public sealed class IndexModel : PageModel
         ActionId = item.ActionId.ToString(),
         ServiceId = item.ServiceId.Value,
         Environment = item.Environment.Value,
+        InstanceId = item.InstanceId.Value,
         ActionKey = item.ActionKey.Value,
         item.Lane,
         item.TraceId,
