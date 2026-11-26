@@ -55,6 +55,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "benchmarks", "benchmarks", 
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mule.Benchmarks", "benchmarks\Mule.Benchmarks\Mule.Benchmarks.csproj", "{7C4CA337-8805-4091-B821-620E45DF45C7}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mule.CrowCast.LoadTests", "benchmarks\Mule.CrowCast.LoadTests\Mule.CrowCast.LoadTests.csproj", "{2857B9D7-DDCC-4AD1-9224-2248BA1CA183}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -329,6 +331,18 @@ Global
 		{7C4CA337-8805-4091-B821-620E45DF45C7}.Release|x64.Build.0 = Release|Any CPU
 		{7C4CA337-8805-4091-B821-620E45DF45C7}.Release|x86.ActiveCfg = Release|Any CPU
 		{7C4CA337-8805-4091-B821-620E45DF45C7}.Release|x86.Build.0 = Release|Any CPU
+		{2857B9D7-DDCC-4AD1-9224-2248BA1CA183}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2857B9D7-DDCC-4AD1-9224-2248BA1CA183}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2857B9D7-DDCC-4AD1-9224-2248BA1CA183}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{2857B9D7-DDCC-4AD1-9224-2248BA1CA183}.Debug|x64.Build.0 = Debug|Any CPU
+		{2857B9D7-DDCC-4AD1-9224-2248BA1CA183}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{2857B9D7-DDCC-4AD1-9224-2248BA1CA183}.Debug|x86.Build.0 = Debug|Any CPU
+		{2857B9D7-DDCC-4AD1-9224-2248BA1CA183}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2857B9D7-DDCC-4AD1-9224-2248BA1CA183}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2857B9D7-DDCC-4AD1-9224-2248BA1CA183}.Release|x64.ActiveCfg = Release|Any CPU
+		{2857B9D7-DDCC-4AD1-9224-2248BA1CA183}.Release|x64.Build.0 = Release|Any CPU
+		{2857B9D7-DDCC-4AD1-9224-2248BA1CA183}.Release|x86.ActiveCfg = Release|Any CPU
+		{2857B9D7-DDCC-4AD1-9224-2248BA1CA183}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -356,5 +370,6 @@ Global
 		{27C52D31-2A56-4019-940B-DF22C52587DE} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{5066C2EF-D774-499A-9B91-6758FC110B52} = {5D20AA90-6969-D8BD-9DCD-8634F4692FDA}
 		{7C4CA337-8805-4091-B821-620E45DF45C7} = {66320409-64EC-F7C5-3DEF-65E7510DAAD1}
+		{2857B9D7-DDCC-4AD1-9224-2248BA1CA183} = {66320409-64EC-F7C5-3DEF-65E7510DAAD1}
 	EndGlobalSection
 EndGlobal
