@@ -43,11 +43,12 @@
         { field: 'oldestJournalEntryOnUtc', headerName: 'Oldest pending', minWidth: 125, flex: .75, cellRenderer: relativeCell }
     ];
     const commandColumns = [
-        { field: 'kind', headerName: 'Command', pinned: 'left', minWidth: 125, flex: .9, cellRenderer: primaryCell },
+        { field: 'kind', headerName: 'Command', pinned: 'left', minWidth: 145, flex: 1, cellRenderer: commandCell },
         { field: 'status', width: 88, minWidth: 88, cellRenderer: statusCell },
-        { field: 'serviceId', headerName: 'Service', minWidth: 120, flex: .85, cellRenderer: serviceCell },
+        { field: 'serviceId', headerName: 'Service', minWidth: 125, flex: .85, cellRenderer: serviceCell },
+        { field: 'traceId', headerName: 'Trace ID', minWidth: 125, flex: .95, cellRenderer: identifierCell },
+        { field: 'relatedActionId', headerName: 'Action ID', minWidth: 130, flex: .95, cellRenderer: identifierCell },
         { field: 'commandId', headerName: 'Command ID', minWidth: 135, flex: 1, cellRenderer: identifierCell },
-        { field: 'targetInstanceId', headerName: 'Target', minWidth: 110, flex: .8, cellRenderer: targetCell },
         { field: 'requestedBy', headerName: 'Requested by', minWidth: 90, flex: .7 },
         { field: 'createdOnUtc', headerName: 'Created', minWidth: 105, flex: .75, cellRenderer: relativeCell },
         { field: 'message', minWidth: 130, flex: 1, tooltipField: 'message' }
@@ -82,23 +83,36 @@
     }
 
     function serviceCell(params) {
-        return element('mule-catalog-primary', params.data.serviceId, params.data.environment);
+        const target = kind === 'commands' && params.data.targetInstanceId ? ` · ${params.data.targetInstanceId}` : '';
+        return element('mule-catalog-primary', params.data.serviceId, `${params.data.environment}${target}`);
     }
 
-    function primaryCell(params) {
-        return element('mule-catalog-primary', params.value);
+    function commandCell(params) {
+        return element('mule-catalog-primary', params.value, params.data.correlationId || null);
     }
 
     function identifierCell(params) {
         const node = document.createElement('span');
         node.className = 'mule-catalog-mono';
-        node.textContent = params.value || '—';
+        const value = params.value || '—';
+        const text = document.createElement('span');
+        text.textContent = value;
+        node.append(text);
         node.title = params.value || '';
+        if (params.value && navigator.clipboard?.writeText) {
+            const copy = document.createElement('button');
+            copy.type = 'button';
+            copy.className = 'mule-catalog-copy';
+            copy.title = 'Copy';
+            copy.setAttribute('aria-label', `Copy ${params.colDef.headerName || 'identifier'}`);
+            copy.innerHTML = '&#x2398;';
+            copy.addEventListener('click', event => {
+                event.stopPropagation();
+                navigator.clipboard.writeText(String(params.value));
+            });
+            node.append(copy);
+        }
         return node;
-    }
-
-    function targetCell(params) {
-        return element('mule-catalog-relative', params.value || 'All instances', params.value ? 'Target instance' : 'Broadcast');
     }
 
     function statusCell(params) {

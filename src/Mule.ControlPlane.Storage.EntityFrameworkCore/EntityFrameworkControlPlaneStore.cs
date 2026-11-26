@@ -256,6 +256,20 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         if (query.ServiceId is { } service) source = source.Where(x => x.ServiceId == service.Value);
         if (query.Environment is { } environment) source = source.Where(x => x.Environment == environment.Value);
         if (query.Status is { } status) source = source.Where(x => x.Status == status);
+        if (query.OperationalStatus is { } operationalStatus)
+        {
+            if (operationalStatus == ControlPlaneActionStatus.Replayed)
+            {
+                source = source.Where(x => x.ReplayActionId != null);
+            }
+            else
+            {
+                var durableStatus = (DurableActionStatus)(int)operationalStatus;
+                source = source.Where(x => x.Status == durableStatus);
+                if (operationalStatus == ControlPlaneActionStatus.Failed)
+                    source = source.Where(x => x.ReplayActionId == null);
+            }
+        }
         if (!string.IsNullOrWhiteSpace(query.Lane)) source = source.Where(x => x.Lane == query.Lane);
         if (!string.IsNullOrWhiteSpace(query.ActionKey)) source = source.Where(x => x.ActionKey == query.ActionKey);
         if (!string.IsNullOrWhiteSpace(query.Search))
@@ -333,7 +347,7 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         var status = await actions.GroupBy(x => x.Status).Select(x => new { x.Key, Count = x.LongCount() }).ToListAsync(cancellationToken);
         var lanes = await actions.Where(x => x.Status == DurableActionStatus.Pending || x.Status == DurableActionStatus.Locked)
             .GroupBy(x => x.Lane).Select(x => new { x.Key, Count = x.LongCount() }).ToListAsync(cancellationToken);
-        var failures = await actions.Where(x => x.Status == DurableActionStatus.Failed)
+        var failures = await actions.Where(x => x.Status == DurableActionStatus.Failed && x.ReplayActionId == null)
             .GroupBy(x => x.ActionKey).Select(x => new { x.Key, Count = x.LongCount() }).ToListAsync(cancellationToken);
         var now = _timeProvider.GetUtcNow();
         var connectedSince = now.Subtract(Normalize(_options.AgentOfflineAfter, TimeSpan.FromMinutes(2)));
@@ -347,7 +361,7 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
             Pending = Count(DurableActionStatus.Pending),
             Locked = Count(DurableActionStatus.Locked),
             Completed = Count(DurableActionStatus.Completed),
-            Failed = Count(DurableActionStatus.Failed),
+            Failed = failures.Sum(x => x.Count),
             Cancelled = Count(DurableActionStatus.Cancelled),
             ConnectedInstances = connected,
             BacklogByLane = lanes.ToDictionary(x => x.Key ?? MuleSettings.DefaultLane, x => x.Count),
@@ -377,10 +391,27 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
     {
         var commands = await _db.Commands.AsNoTracking().OrderByDescending(x => x.CreatedOnUtc)
             .Take(Math.Clamp(take, 1, 500)).ToListAsync(cancellationToken);
-        return commands.Select(x => new ControlPlaneCommandSummary(
-            x.CommandId, x.Kind, ServiceId.From(x.ServiceId), EnvironmentId.From(x.Environment),
-            string.IsNullOrWhiteSpace(x.TargetInstanceId) ? null : InstanceId.From(x.TargetInstanceId),
-            x.Status, x.CreatedOnUtc, x.ResultOnUtc, x.RequestedBy, x.ErrorCode, x.ResultMessage)).ToArray();
+        var relatedIds = commands.Select(x => ReadUlid(x.Payload, "actionId")).Where(x => x.HasValue)
+            .Select(x => x.Value).Distinct().ToArray();
+        var relatedActions = relatedIds.Length == 0
+            ? []
+            : await _db.Actions.AsNoTracking().Where(x => relatedIds.Contains(x.ActionId)).ToListAsync(cancellationToken);
+        var actionsByIdentity = relatedActions.ToDictionary(x => (x.ServiceId, x.Environment, x.ActionId));
+        var traceIds = await GetTraceIdsAsync(relatedActions, cancellationToken);
+
+        return commands.Select(x =>
+        {
+            var relatedActionId = ReadUlid(x.Payload, "actionId");
+            var relatedAction = relatedActionId.HasValue
+                ? actionsByIdentity.GetValueOrDefault((x.ServiceId, x.Environment, relatedActionId.Value))
+                : null;
+            return new ControlPlaneCommandSummary(
+                x.CommandId, x.Kind, ServiceId.From(x.ServiceId), EnvironmentId.From(x.Environment),
+                string.IsNullOrWhiteSpace(x.TargetInstanceId) ? null : InstanceId.From(x.TargetInstanceId),
+                x.Status, x.CreatedOnUtc, x.ResultOnUtc, x.RequestedBy, x.ErrorCode, x.ResultMessage,
+                relatedActionId, relatedActionId.HasValue ? traceIds.GetValueOrDefault(relatedActionId.Value) : null,
+                relatedAction?.CorrelationId);
+        }).ToArray();
     }
 
     private async ValueTask UpsertAgentAsync(ControlPlaneHeartbeat heartbeat, CancellationToken cancellationToken)
@@ -636,6 +667,9 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         ReplayActionId = value.ReplayActionId,
         ReplaySequence = value.ReplaySequence,
         Status = value.Status,
+        OperationalStatus = value.ReplayActionId.HasValue
+            ? ControlPlaneActionStatus.Replayed
+            : (ControlPlaneActionStatus)(int)value.Status,
         Attempts = value.Attempts,
         LastError = value.LastError,
         CreatedOnUtc = value.CreatedOnUtc,

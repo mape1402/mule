@@ -120,20 +120,27 @@ public sealed class ControlPlaneStoreEdgeTests
         var sourceId = Ulid.NewUlid();
         var replayId = Ulid.NewUlid();
         var now = DateTimeOffset.UtcNow;
+        const string traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        const string traceParent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
         await IngestAsync(provider,
             Event(identity, sourceId, 1, ControlPlaneEventKind.ActionCreated, now,
-                actionKey: ActionKey.From("billing.capture")),
-            Event(identity, sourceId, 2, ControlPlaneEventKind.ReplayAccepted, now.AddSeconds(1),
+                correlationId: "invoice-42", actionKey: ActionKey.From("billing.capture"),
+                metadata: new Dictionary<string, string> { ["traceparent"] = traceParent }),
+            Event(identity, sourceId, 2, ControlPlaneEventKind.RetriesExhausted, now.AddSeconds(1),
+                JsonSerializer.SerializeToUtf8Bytes(new { Error = "declined" }),
+                correlationId: "invoice-42", actionKey: ActionKey.From("billing.capture")),
+            Event(identity, sourceId, 3, ControlPlaneEventKind.ReplayAccepted, now.AddSeconds(2),
                 JsonSerializer.SerializeToUtf8Bytes(new
                 {
                     ReplayActionId = replayId,
                     ReplayRootActionId = sourceId,
                     ReplaySequence = 1
-                }), actionKey: ActionKey.From("billing.capture")),
-            Event(identity, replayId, 3, ControlPlaneEventKind.ActionCreated, now.AddSeconds(2),
-                actionKey: ActionKey.From("billing.capture"),
+                }), correlationId: "invoice-42", actionKey: ActionKey.From("billing.capture")),
+            Event(identity, replayId, 4, ControlPlaneEventKind.ActionCreated, now.AddSeconds(3),
+                correlationId: "invoice-42", actionKey: ActionKey.From("billing.capture"),
                 metadata: new Dictionary<string, string>
                 {
+                    ["traceparent"] = traceParent,
                     [MuleReplayMetadata.SourceActionId] = sourceId.ToString(),
                     [MuleReplayMetadata.RootActionId] = sourceId.ToString(),
                     [MuleReplayMetadata.Sequence] = "1"
@@ -145,14 +152,58 @@ public sealed class ControlPlaneStoreEdgeTests
         var replay = await queries.GetActionAsync(replayId);
         var bySource = await queries.GetActionsAsync(new ControlPlaneActionQuery(Search: sourceId.ToString()));
         var byReplay = await queries.GetActionsAsync(new ControlPlaneActionQuery(Search: replayId.ToString()));
+        var replayed = await queries.GetActionsAsync(new ControlPlaneActionQuery(OperationalStatus: ControlPlaneActionStatus.Replayed));
+        var activeFailures = await queries.GetActionsAsync(new ControlPlaneActionQuery(OperationalStatus: ControlPlaneActionStatus.Failed));
+        var pending = await queries.GetActionsAsync(new ControlPlaneActionQuery(OperationalStatus: ControlPlaneActionStatus.Pending));
+        var auditFailures = await queries.GetActionsAsync(new ControlPlaneActionQuery(Status: DurableActionStatus.Failed));
+        var dashboard = await queries.GetDashboardAsync(identity.ServiceId, identity.Environment);
 
         Assert.Equal(replayId, source.ReplayActionId);
         Assert.Equal(sourceId, source.ReplayRootActionId);
+        Assert.Equal(DurableActionStatus.Failed, source.Status);
+        Assert.Equal(ControlPlaneActionStatus.Replayed, source.OperationalStatus);
         Assert.Equal(sourceId, replay.ReplayOfActionId);
         Assert.Equal(sourceId, replay.ReplayRootActionId);
         Assert.Equal(1, replay.ReplaySequence);
+        Assert.Equal(traceId, replay.TraceId);
         Assert.Equal(2, bySource.TotalCount);
         Assert.Equal(2, byReplay.TotalCount);
+        Assert.Equal(sourceId, Assert.Single(replayed.Items).ActionId);
+        Assert.Empty(activeFailures.Items);
+        Assert.Equal(replayId, Assert.Single(pending.Items).ActionId);
+        Assert.Equal(sourceId, Assert.Single(auditFailures.Items).ActionId);
+        Assert.Equal(0, dashboard.Failed);
+        Assert.Empty(dashboard.FailuresByActionKey);
+    }
+
+    [Fact]
+    public async Task CommandSummariesProjectRelatedActionTelemetryFromTheirPayload()
+    {
+        await using var provider = CreateProvider();
+        var identity = Identity();
+        var actionId = Ulid.NewUlid();
+        var now = DateTimeOffset.UtcNow;
+        await IngestAsync(provider, Event(identity, actionId, 1, ControlPlaneEventKind.ActionCreated, now,
+            correlationId: "invoice-42", actionKey: ActionKey.From("billing.capture"),
+            metadata: new Dictionary<string, string>
+            {
+                ["traceparent"] = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+            }));
+        var command = Command(identity, now) with
+        {
+            Kind = ControlPlaneCommandKind.ReplayAction,
+            PayloadType = ContractType.From("mule.replay-action.v1"),
+            Payload = JsonSerializer.SerializeToUtf8Bytes(new ReplayActionCommand(
+                actionId, Ulid.NewUlid(), "operator", "retry"))
+        };
+
+        await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IControlPlaneCommandService>().ScheduleAsync(command);
+        var summary = Assert.Single(await scope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>().GetCommandsAsync());
+
+        Assert.Equal(actionId, summary.RelatedActionId);
+        Assert.Equal("4bf92f3577b34da6a3ce929d0e0e4736", summary.TraceId);
+        Assert.Equal("invoice-42", summary.CorrelationId);
     }
 
     [Fact]

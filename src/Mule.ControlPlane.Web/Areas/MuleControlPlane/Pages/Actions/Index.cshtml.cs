@@ -40,9 +40,15 @@ public sealed class IndexModel : PageModel
         string actionKey = null,
         CancellationToken cancellationToken = default)
     {
-        DurableActionStatus? parsed = null;
-        if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<DurableActionStatus>(status, true, out var value)) parsed = value;
-        var result = await _queries.GetActionsAsync(new ControlPlaneActionQuery(page, pageSize, search, parsed, lane, actionKey), cancellationToken);
+        ControlPlaneActionStatus? parsed = null;
+        if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<ControlPlaneActionStatus>(status, true, out var value)) parsed = value;
+        var result = await _queries.GetActionsAsync(new ControlPlaneActionQuery(
+            Page: page,
+            PageSize: pageSize,
+            Search: search,
+            Lane: lane,
+            ActionKey: actionKey,
+            OperationalStatus: parsed), cancellationToken);
         return new JsonResult(new
         {
             Items = result.Items.Select(ToJson),
@@ -152,7 +158,8 @@ public sealed class IndexModel : PageModel
         ReplayRootActionId = item.ReplayRootActionId?.ToString(),
         ReplayActionId = item.ReplayActionId?.ToString(),
         item.ReplaySequence,
-        Status = item.Status.ToString(),
+        Status = item.OperationalStatus.ToString(),
+        DurableStatus = item.Status.ToString(),
         item.Attempts,
         item.LastError,
         item.CreatedOnUtc,

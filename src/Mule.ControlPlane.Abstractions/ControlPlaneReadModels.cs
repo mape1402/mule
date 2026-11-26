@@ -9,7 +9,8 @@ public sealed record ControlPlaneActionQuery(
     string ActionKey = null,
     ServiceId? ServiceId = null,
     EnvironmentId? Environment = null,
-    bool Descending = true);
+    bool Descending = true,
+    ControlPlaneActionStatus? OperationalStatus = null);
 
 public sealed record ControlPlaneActionPage(
     IReadOnlyCollection<ControlPlaneActionSummary> Items,
@@ -32,6 +33,7 @@ public sealed record ControlPlaneActionSummary
     public Ulid? ReplayActionId { get; init; }
     public int? ReplaySequence { get; init; }
     public DurableActionStatus Status { get; init; }
+    public ControlPlaneActionStatus OperationalStatus { get; init; }
     public int Attempts { get; init; }
     public string LastError { get; init; }
     public DateTimeOffset CreatedOnUtc { get; init; }
@@ -81,7 +83,10 @@ public sealed record ControlPlaneCommandSummary(
     DateTimeOffset? ResultOnUtc,
     string RequestedBy,
     string ErrorCode,
-    string Message);
+    string Message,
+    Ulid? RelatedActionId = null,
+    string TraceId = null,
+    string CorrelationId = null);
 
 public interface IControlPlaneQueryService
 {
