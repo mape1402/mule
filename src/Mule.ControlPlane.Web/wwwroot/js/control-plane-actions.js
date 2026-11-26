@@ -294,6 +294,7 @@
     function renderInspectorData(row) {
         const fields = [
             ['Type', row.replayOfActionId ? `Replay #${row.replaySequence || '?'}` : row.replayActionId ? 'Original · replayed' : 'Original', false],
+            ...(row.durableStatus && row.durableStatus !== row.status ? [['Durable status', row.durableStatus, false]] : []),
             ['Trace ID', row.traceId, true],
             ['Correlation ID', row.correlationId, true],
             ...(row.replayOfActionId ? [['Replay of action ID', row.replayOfActionId, true]] : []),
