@@ -27,6 +27,10 @@ public sealed record ControlPlaneActionSummary
     public string Lane { get; init; }
     public string TraceId { get; init; }
     public string CorrelationId { get; init; }
+    public Ulid? ReplayOfActionId { get; init; }
+    public Ulid? ReplayRootActionId { get; init; }
+    public Ulid? ReplayActionId { get; init; }
+    public int? ReplaySequence { get; init; }
     public DurableActionStatus Status { get; init; }
     public int Attempts { get; init; }
     public string LastError { get; init; }

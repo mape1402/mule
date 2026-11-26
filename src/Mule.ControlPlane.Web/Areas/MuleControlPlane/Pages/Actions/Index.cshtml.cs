@@ -89,6 +89,18 @@ public sealed class IndexModel : PageModel
         return new JsonResult(result);
     }
 
+    public async Task<IActionResult> OnGetCommandAsync(string commandId, CancellationToken cancellationToken = default)
+    {
+        if (!Ulid.TryParse(commandId, out var id)) return BadRequest("The command ID is invalid.");
+        var result = await _commands.GetResultAsync(id, cancellationToken);
+        return new JsonResult(new
+        {
+            Status = (result?.Status ?? ControlPlaneCommandStatus.Pending).ToString(),
+            result?.ErrorCode,
+            result?.Message
+        });
+    }
+
     public async Task<IActionResult> OnPostCancelAsync([FromBody] ActionCommandRequest request, CancellationToken cancellationToken = default)
     {
         if (!await CanExecuteAsync()) return Forbid();
@@ -136,6 +148,10 @@ public sealed class IndexModel : PageModel
         item.Lane,
         item.TraceId,
         item.CorrelationId,
+        ReplayOfActionId = item.ReplayOfActionId?.ToString(),
+        ReplayRootActionId = item.ReplayRootActionId?.ToString(),
+        ReplayActionId = item.ReplayActionId?.ToString(),
+        item.ReplaySequence,
         Status = item.Status.ToString(),
         item.Attempts,
         item.LastError,

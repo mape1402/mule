@@ -270,7 +270,10 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
                 || x.ActionKey.Contains(search)
                 || (x.CorrelationId != null && x.CorrelationId.Contains(search))
                 || metadataMatches.Contains(x.ActionId)
-                || (hasActionId && x.ActionId == actionId));
+                || (hasActionId && (x.ActionId == actionId
+                    || x.ReplayOfActionId == actionId
+                    || x.ReplayRootActionId == actionId
+                    || x.ReplayActionId == actionId)));
         }
 
         var count = await source.LongCountAsync(cancellationToken);
@@ -427,6 +430,7 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         projection.ActionKey = envelope.ActionKey.Value ?? projection.ActionKey ?? "unknown";
         projection.Lane = envelope.Lane ?? projection.Lane ?? MuleSettings.DefaultLane;
         projection.CorrelationId = envelope.CorrelationId ?? projection.CorrelationId;
+        ApplyReplayMetadata(projection, envelope.Metadata);
         projection.UpdatedOnUtc = envelope.OccurredOnUtc;
         switch (envelope.Kind)
         {
@@ -469,6 +473,19 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
                 projection.Status = DurableActionStatus.Cancelled;
                 projection.TerminalOnUtc = envelope.OccurredOnUtc;
                 projection.NextAttemptOnUtc = null;
+                break;
+            case ControlPlaneEventKind.ReplayAccepted:
+                var replayActionId = ReadUlid(envelope.Payload, "replayActionId");
+                var replayRootActionId = ReadUlid(envelope.Payload, "replayRootActionId") ?? envelope.ActionId;
+                var replaySequence = ReadInt32(envelope.Payload, "replaySequence");
+                projection.ReplayActionId = replayActionId ?? projection.ReplayActionId;
+                projection.ReplayRootActionId ??= replayRootActionId;
+                if (replayActionId is { } relatedId && projections.TryGetValue(relatedId, out var replayProjection))
+                {
+                    replayProjection.ReplayOfActionId = envelope.ActionId;
+                    replayProjection.ReplayRootActionId = replayRootActionId;
+                    replayProjection.ReplaySequence = replaySequence;
+                }
                 break;
         }
     }
@@ -614,6 +631,10 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         Lane = value.Lane,
         TraceId = traceId,
         CorrelationId = value.CorrelationId,
+        ReplayOfActionId = value.ReplayOfActionId,
+        ReplayRootActionId = value.ReplayRootActionId,
+        ReplayActionId = value.ReplayActionId,
+        ReplaySequence = value.ReplaySequence,
         Status = value.Status,
         Attempts = value.Attempts,
         LastError = value.LastError,
@@ -646,6 +667,26 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
             return null;
         }
     }
+
+    private static void ApplyReplayMetadata(
+        ControlPlaneActionProjection projection,
+        IReadOnlyDictionary<string, string> metadata)
+    {
+        if (metadata == null || metadata.Count == 0)
+            return;
+
+        projection.ReplayOfActionId ??= ReadMetadataUlid(metadata, MuleReplayMetadata.SourceActionId);
+        projection.ReplayRootActionId ??= ReadMetadataUlid(metadata, MuleReplayMetadata.RootActionId);
+        if (!projection.ReplaySequence.HasValue
+            && int.TryParse(ReadMetadataValue(metadata, MuleReplayMetadata.Sequence), out var sequence))
+            projection.ReplaySequence = sequence;
+    }
+
+    private static Ulid? ReadMetadataUlid(IReadOnlyDictionary<string, string> metadata, string key)
+        => Ulid.TryParse(ReadMetadataValue(metadata, key), out var value) ? value : null;
+
+    private static string ReadMetadataValue(IReadOnlyDictionary<string, string> metadata, string key)
+        => metadata.FirstOrDefault(item => string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase)).Value;
 
     private static long GetContiguousSequence(IEnumerable<ControlPlaneEventEnvelope> events)
     {
@@ -698,7 +739,7 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         try
         {
             using var document = JsonDocument.Parse(payload);
-            return document.RootElement.TryGetProperty("error", out var error) ? error.GetString() : null;
+            return TryGetProperty(document.RootElement, "error", out var error) ? error.GetString() : null;
         }
         catch (JsonException)
         {
@@ -712,7 +753,7 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         try
         {
             using var document = JsonDocument.Parse(payload);
-            return document.RootElement.TryGetProperty(propertyName, out var value)
+            return TryGetProperty(document.RootElement, propertyName, out var value)
                 && value.TryGetDateTimeOffset(out var parsed)
                 ? parsed
                 : null;
@@ -721,5 +762,61 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         {
             return null;
         }
+    }
+
+    private static Ulid? ReadUlid(byte[] payload, string propertyName)
+    {
+        var value = ReadString(payload, propertyName);
+        return Ulid.TryParse(value, out var parsed) ? parsed : null;
+    }
+
+    private static int? ReadInt32(byte[] payload, string propertyName)
+    {
+        if (payload == null || payload.Length == 0) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            return TryGetProperty(document.RootElement, propertyName, out var value) && value.TryGetInt32(out var parsed)
+                ? parsed
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string ReadString(byte[] payload, string propertyName)
+    {
+        if (payload == null || payload.Length == 0) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            return TryGetProperty(document.RootElement, propertyName, out var value) && value.ValueKind == JsonValueKind.String
+                ? value.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool TryGetProperty(JsonElement element, string propertyName, out JsonElement value)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in element.EnumerateObject())
+            {
+                if (string.Equals(property.Name, propertyName, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = property.Value;
+                    return true;
+                }
+            }
+        }
+
+        value = default;
+        return false;
     }
 }

@@ -1,5 +1,6 @@
 namespace Mule.ControlPlane.Tests;
 
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -153,7 +154,11 @@ public sealed class EntityFrameworkControlPlaneJournalTests
         Assert.Contains(entries, x => x.ActionId == failed.Id && x.Kind == ControlPlaneEventKind.RetryScheduled);
         Assert.Contains(entries, x => x.ActionId == failed.Id && x.Kind == ControlPlaneEventKind.RetriesExhausted);
         Assert.Contains(entries, x => x.ActionId == cancelled.Id && x.Kind == ControlPlaneEventKind.ActionCancelled);
-        Assert.Contains(entries, x => x.ActionId == failed.Id && x.Kind == ControlPlaneEventKind.ReplayAccepted);
+        var replayAccepted = Assert.Single(entries, x => x.ActionId == failed.Id && x.Kind == ControlPlaneEventKind.ReplayAccepted);
+        using var replayPayload = JsonDocument.Parse(replayAccepted.Payload);
+        Assert.Equal(failed.Id.ToString(), replayPayload.RootElement.GetProperty("sourceActionId").GetString());
+        Assert.Equal(failed.Id.ToString(), replayPayload.RootElement.GetProperty("replayRootActionId").GetString());
+        Assert.Equal(0, replayPayload.RootElement.GetProperty("replaySequence").GetInt32());
     }
 
     private static ServiceProvider CreateProvider(Action<DbContextOptionsBuilder> configure)

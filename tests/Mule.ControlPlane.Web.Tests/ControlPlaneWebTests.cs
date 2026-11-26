@@ -87,6 +87,9 @@ public sealed partial class ControlPlaneWebTests
         Assert.Contains("headerName: 'Service / Agent'", actions);
         Assert.Contains("serviceAgentCell", actions);
         Assert.Contains("navigator.clipboard.writeText", actions);
+        Assert.Contains("watchCommand", actions);
+        Assert.Contains("Replay #", actions);
+        Assert.Contains("command pending. Waiting for an online agent.", actions);
         Assert.Contains("Attempt ${event.attempt", actions);
         Assert.Contains("grid.sizeColumnsToFit()", actions);
         Assert.Contains("dialog.showModal()", actions);
@@ -264,6 +267,10 @@ public sealed partial class ControlPlaneWebTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal((int)ControlPlaneCommandKind.ReplayAction, command.GetProperty("kind").GetInt32());
+        var commandId = command.GetProperty("commandId").GetString();
+        var result = await application.GetTestClient().GetFromJsonAsync<JsonElement>(
+            $"/operations/actions?handler=Command&commandId={commandId}");
+        Assert.Equal("Pending", result.GetProperty("status").GetString());
         await using var scope = application.Services.CreateAsyncScope();
         var pending = await scope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>().GetCommandsAsync();
         Assert.Contains(pending, item => item.Kind == ControlPlaneCommandKind.ReplayAction);
@@ -293,6 +300,8 @@ public sealed partial class ControlPlaneWebTests
         Assert.Equal(HttpStatusCode.BadRequest, events.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, cancel.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, replay.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await client.GetAsync("/operations/actions?handler=Command&commandId=invalid")).StatusCode);
     }
 
     [Fact]

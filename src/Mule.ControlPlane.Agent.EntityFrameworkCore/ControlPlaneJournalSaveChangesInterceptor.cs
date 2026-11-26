@@ -138,7 +138,15 @@ internal sealed class ControlPlaneJournalSaveChangesInterceptor : SaveChangesInt
                 replay.Lane,
                 replay.CorrelationId,
                 replay.RequestedOnUtc,
-                new { replay.RequestId, replay.ReplayActionId, Outcome = MuleReplayOutcome.Scheduled }));
+                new
+                {
+                    replay.RequestId,
+                    replay.SourceActionId,
+                    replay.ReplayActionId,
+                    replay.ReplayRootActionId,
+                    replay.ReplaySequence,
+                    Outcome = MuleReplayOutcome.Scheduled
+                }));
             return;
         }
         if (entry.State == EntityState.Modified
