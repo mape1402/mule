@@ -48,6 +48,27 @@ public sealed class NonBlockingActivationTests
     }
 
     [Fact]
+    public async Task Pending_Work_Notification_Failure_Should_Not_Escape_Commit_Notifier()
+    {
+        var queue = Substitute.For<IMuleDispatchQueue>();
+        queue.TryEnqueue(Arg.Any<Ulid>(), Arg.Any<string>()).Returns(false);
+        var pendingWork = Substitute.For<IMulePendingWorkNotifier>();
+        pendingWork.TryNotify(Arg.Any<MulePendingWork>())
+            .Returns(_ => throw new InvalidOperationException("transport failed"));
+        var signal = new MuleSchedulerSignal();
+        var notifier = new AmbientTransactionMuleCommitNotifier(
+            queue,
+            signal,
+            Options.Create(new MuleSettings()),
+            pendingWorkNotifier: pendingWork);
+
+        await notifier.NotifySavedAsync(Ulid.NewUlid(), MuleSettings.DefaultLane);
+
+        await signal.WaitForRecoveryAsync(CancellationToken.None);
+        pendingWork.Received(1).TryNotify(Arg.Any<MulePendingWork>());
+    }
+
+    [Fact]
     public async Task Pending_Work_Activator_Should_Queue_Immediate_And_Schedule_Future_Work()
     {
         var queue = Substitute.For<IMuleDispatchQueue>();
