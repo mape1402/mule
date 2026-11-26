@@ -26,11 +26,17 @@ internal sealed class CrowCastReconciliationService : BackgroundService
         if (_options.ReconciliationInterval == Timeout.InfiniteTimeSpan)
             return;
 
-        while (!stoppingToken.IsCancellationRequested)
+        try
         {
-            await Task.Delay(_options.ReconciliationInterval, stoppingToken);
-            if (_crowCast.Coordinator == _crowCast.LocalNode)
-                _activator.SignalRecovery();
+            while (true)
+            {
+                await Task.Delay(_options.ReconciliationInterval, stoppingToken);
+                if (_crowCast.Coordinator == _crowCast.LocalNode)
+                    _activator.SignalRecovery();
+            }
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 }

@@ -31,6 +31,18 @@ public sealed class CrowCastPendingWorkPublisherTests
         var selected = CrowCastPendingWorkPublisher.SelectTarget(id, [first, second]);
         Assert.Equal(selected, CrowCastPendingWorkPublisher.SelectTarget(id, [second, first]));
         Assert.Contains(selected, new[] { first, second });
+
+        var lower = new CrowCastNodeIdentity(
+            new CrowCastNodeId(Guid.Parse("00000000-0000-0000-0000-000000000001")),
+            new CrowCastNodeGeneration(Guid.Parse("00000000-0000-0000-0000-000000000001")));
+        var higher = new CrowCastNodeIdentity(
+            new CrowCastNodeId(Guid.Parse("00000000-0000-0000-0000-000000000002")),
+            new CrowCastNodeGeneration(Guid.Parse("00000000-0000-0000-0000-000000000002")));
+        Assert.True(CrowCastPendingWorkPublisher.IsPreferredCandidate(lower, 1, null, 0));
+        Assert.True(CrowCastPendingWorkPublisher.IsPreferredCandidate(higher, 2, lower, 1));
+        Assert.False(CrowCastPendingWorkPublisher.IsPreferredCandidate(lower, 1, higher, 2));
+        Assert.True(CrowCastPendingWorkPublisher.IsPreferredCandidate(lower, 1, higher, 1));
+        Assert.False(CrowCastPendingWorkPublisher.IsPreferredCandidate(higher, 1, lower, 1));
     }
 
     [Fact]
