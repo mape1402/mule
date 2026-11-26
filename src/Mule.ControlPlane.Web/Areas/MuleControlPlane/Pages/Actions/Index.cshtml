@@ -9,21 +9,45 @@
 }
 <main class="mcp-catalog" data-mcp-actions data-source="@Url.Page(null, "List")" data-events="@Url.Page(null, "Events")" data-cancel="@Url.Page(null, "Cancel")" data-replay="@Url.Page(null, "Replay")">
     @Html.AntiForgeryToken()
-    <header class="mcp-commandbar"><div><h1>Actions</h1><p>Search, inspect, cancel, and replay durable work.</p></div></header>
     <div class="mcp-grid-toolbar">
-        <label class="mcp-search"><span aria-hidden="true">&#128269;</span><input type="search" data-search placeholder="Search action, trace, correlation, or ID" /></label>
-        <select data-status aria-label="Status"><option value="">All statuses</option>@foreach (var status in Enum.GetNames<DurableActionStatus>()) { <option value="@status">@status</option> }</select>
+        <label class="mcp-search"><input type="search" data-search placeholder="Search trace, action, correlation, or ID" aria-label="Search actions" /></label>
+        <label class="mcp-filter"><span>Status</span><select data-status aria-label="Status"><option value="">All</option>@foreach (var status in Enum.GetNames<DurableActionStatus>()) { <option value="@status">@status</option> }</select></label>
+        <div class="mcp-toolbar-summary"><span data-result-count>0 actions</span><span data-feedback role="status" aria-live="polite"></span></div>
         <button type="button" class="mcp-icon-button" data-refresh title="Refresh" aria-label="Refresh"><span aria-hidden="true">&#8635;</span></button>
     </div>
     <section class="mcp-action-workspace">
         <div id="mcpActionsGrid" class="ag-theme-quartz mcp-grid" aria-label="Durable actions"></div>
-        <aside class="mcp-inspector" data-inspector hidden>
-            <header><div><span>Action details</span><strong data-inspector-id></strong></div><button type="button" class="mcp-icon-button" data-inspector-close aria-label="Close">&#10005;</button></header>
-            <dl data-inspector-data></dl>
-            <div class="mcp-inspector-actions"><button type="button" data-command="replay">Replay</button><button type="button" class="danger" data-command="cancel">Cancel</button></div>
-            <h2>Timeline</h2><ol class="mcp-timeline" data-events-list></ol>
+        <aside class="mcp-inspector" data-inspector aria-label="Action details" hidden>
+            <header class="mcp-inspector-header">
+                <div><span class="mcp-status" data-inspector-status></span><strong data-inspector-action></strong><small class="mcp-id" data-inspector-id></small></div>
+                <button type="button" class="mcp-icon-button" data-inspector-close aria-label="Close">&#10005;</button>
+            </header>
+            <div class="mcp-inspector-body">
+                <section class="mcp-inspector-section" aria-labelledby="mcp-properties-title">
+                    <h2 id="mcp-properties-title">Properties</h2>
+                    <dl data-inspector-data></dl>
+                </section>
+                <details class="mcp-error" data-inspector-error hidden>
+                    <summary>Failure details</summary>
+                    <pre data-inspector-error-text></pre>
+                </details>
+                <section class="mcp-inspector-section" aria-labelledby="mcp-timeline-title">
+                    <div class="mcp-section-heading"><h2 id="mcp-timeline-title">Timeline</h2><span data-events-count></span></div>
+                    <ol class="mcp-timeline" data-events-list></ol>
+                </section>
+            </div>
+            <footer class="mcp-inspector-actions"><button type="button" data-command="replay"><span aria-hidden="true">&#8635;</span> Replay</button><button type="button" class="danger" data-command="cancel"><span aria-hidden="true">&#10005;</span> Cancel</button></footer>
         </aside>
     </section>
+    <dialog class="mcp-command-dialog" data-command-dialog>
+        <form method="dialog" data-command-form>
+            <header><div><span data-dialog-eyebrow></span><h2 data-dialog-title></h2></div><button type="button" class="mcp-icon-button" data-dialog-close aria-label="Close">&#10005;</button></header>
+            <p data-dialog-copy></p>
+            <label data-reason-field><span>Reason</span><textarea data-command-reason rows="3" maxlength="512"></textarea></label>
+            <p class="mcp-dialog-error" data-dialog-error role="alert" hidden></p>
+            <footer><button type="button" class="secondary" data-dialog-close>Back</button><button type="submit" data-dialog-confirm></button></footer>
+        </form>
+    </dialog>
 </main>
 @section Scripts {
     <script>window.MuleControlPlane = { hubPath: @Html.Raw(JsonSerializer.Serialize(Model.LiveHubPath)) };</script>

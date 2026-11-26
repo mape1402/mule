@@ -41,6 +41,11 @@ public sealed partial class ControlPlaneWebTests
             Assert.Contains("Mule Operations", html);
             Assert.Contains("zoorce", html, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("/_content/Mule.DurableActions.ControlPlane.Web/", html);
+            if (path == "/operations/actions")
+            {
+                Assert.Contains("data-command-dialog", html);
+                Assert.DoesNotContain("<h1>Actions</h1>", html, StringComparison.Ordinal);
+            }
         }
     }
 
@@ -65,6 +70,11 @@ public sealed partial class ControlPlaneWebTests
         Assert.Contains("theme: 'legacy'", actions);
         Assert.Contains("field: 'traceId'", actions);
         Assert.Contains("Attempt ${event.attempt", actions);
+        Assert.Contains("suppressHorizontalScroll: true", actions);
+        Assert.Contains("dialog.showModal()", actions);
+        Assert.DoesNotContain("window.prompt", actions);
+        Assert.Contains(".mcp-inspector{position:absolute", compactCss);
+        Assert.Contains(".mcp-grid.ag-cell-value", compactCss);
         Assert.Contains("theme:'legacy'", catalog);
     }
 
