@@ -23,6 +23,7 @@ dotnet add package Mule.DurableActions.EntityFrameworkCore
 dotnet add package Mule.DurableActions.Redis
 dotnet add package Mule.DurableActions.FastLane.InMemory
 dotnet add package Mule.DurableActions.FastLane.Redis
+dotnet add package Mule.DurableActions.CrowCast
 dotnet add package Mule.DurableActions.Testing
 ```
 
@@ -32,6 +33,7 @@ dotnet add package Mule.DurableActions.Testing
 - `Mule.DurableActions.Redis`: Redis provider that stores actions, retries, replay schedules, cancellation, cleanup state, and diagnostics without EF Core.
 - `Mule.DurableActions.FastLane.InMemory`: optional in-memory buffer that accepts foreground work quickly and flushes durable storage in batches.
 - `Mule.DurableActions.FastLane.Redis`: optional Redis-backed buffer for high-throughput, multi-replica foreground work.
+- `Mule.DurableActions.CrowCast`: optional reactive recovery signals for saturated queues, retries, deferrals, and failed replicas.
 - `Mule.DurableActions.Testing`: test harness helpers for durable action assertions.
 
 Package IDs are descriptive, but namespaces stay short:
@@ -44,6 +46,7 @@ using Mule.EntityFrameworkCore;
 using Mule.Redis;
 using Mule.FastLane.InMemory;
 using Mule.FastLane.Redis;
+using Mule.CrowCast;
 using Mule.Testing;
 using StackExchange.Redis;
 ```
@@ -937,6 +940,51 @@ services.AddMule(mule => mule
 Use `Polling` when another process may insert work without notifying the current process, or when you prefer a simple heartbeat. Use `Scheduled` when Mule owns the enqueue path in the current application and you want to avoid storage polling while there is no pending or failed work.
 
 Foreground activation is nonblocking. After persistence, Mule only attempts an in-memory queue write; when that queue is full it records an omitted activation and signals durable recovery instead of delaying the request. Scheduled recovery wakes for the next due retry or deferral, and always scans once on process startup.
+
+### Reactive Replica Recovery With CrowCast
+
+Install `Mule.DurableActions.CrowCast` when replicas share durable storage and should wake each other without constant polling. Configure CrowCast normally, then pass its builder through the Mule chain:
+
+```csharp
+var crowCast = services.AddCrowCast(options =>
+{
+    options.ClusterName = "checkout";
+});
+
+crowCast.UseAkka(options =>
+{
+    options.HostName = "127.0.0.1";
+    options.Port = 4053;
+});
+
+services.AddMule(mule => mule
+    .UseEntityFrameworkCore<AppDbContext>()
+    .UseCrowCast(crowCast, options =>
+    {
+        options.StorageNamespace = "checkout-production";
+        options.BufferCapacity = 8_192;
+        options.BatchSize = 512;
+        options.BatchWindow = TimeSpan.FromMilliseconds(10);
+    })
+    .AddActionsFromAssemblyContaining<SendReceiptAction>());
+```
+
+The normal path remains local: a successful immediate dispatch does not publish anything through CrowCast. Mule emits a nonblocking, batched hint only when the local dispatch queue overflows, a retry is scheduled, or a handler defers work. Rendezvous hashing assigns each hint to one alive peer, which then wakes its local recovery worker and claims the action from shared storage in the normal durable batch flow.
+
+CrowCast messages are deliberately not a second source of truth. They contain action ids and scheduling hints, not payloads; lost or duplicated messages cannot change durable state. Storage claims, concurrency tokens, and idempotent handlers retain authority. Every replica scans once at startup, member loss wakes recovery, and `ReconciliationInterval` can enable a periodic coordinator safety scan when the deployment needs an additional backstop.
+
+| Option | Default | Purpose |
+| --- | ---: | --- |
+| `StorageNamespace` | `default` | Isolates signals from applications sharing one CrowCast cluster. |
+| `BufferCapacity` | `8192` | Bounds the local nonblocking signal buffer. A full buffer drops only the hint, never durable work. |
+| `BatchSize` | `512` | Maximum hints grouped before member-targeted publication. |
+| `BatchWindow` | `10 ms` | Short coalescing window for bursty overflow and retry signals. |
+| `NotifyOnQueueOverflow` | `true` | Wakes a peer when immediate dispatch cannot accept a persisted action. |
+| `NotifyOnRetry` | `true` | Shares scheduled retry availability with a peer. |
+| `NotifyOnDeferral` | `true` | Shares cooperative deferral availability with a peer. |
+| `ReconciliationInterval` | disabled | Optional coordinator scan that recovers from missed best-effort hints. |
+
+See [`samples/Mule.Samples.CrowCast`](samples/Mule.Samples.CrowCast) for a two-replica SQLite example that forces spillover, and [`benchmarks/Mule.Benchmarks`](benchmarks/Mule.Benchmarks) for the routing benchmark.
 
 `CleanupMode` controls completed action retention:
 
