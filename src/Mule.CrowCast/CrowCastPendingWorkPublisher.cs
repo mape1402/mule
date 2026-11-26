@@ -39,19 +39,24 @@ internal sealed class CrowCastPendingWorkPublisher : BackgroundService, IMulePen
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        while (await _buffer.Reader.WaitToReadAsync(stoppingToken))
+        try
         {
-            if (!_buffer.Reader.TryRead(out var first))
-                continue;
+            while (true)
+            {
+                var first = await _buffer.Reader.ReadAsync(stoppingToken);
 
-            if (_options.BatchWindow > TimeSpan.Zero)
-                await Task.Delay(_options.BatchWindow, stoppingToken);
+                if (_options.BatchWindow > TimeSpan.Zero)
+                    await Task.Delay(_options.BatchWindow, stoppingToken);
 
-            var batch = new List<MulePendingWork>(Math.Min(_options.BatchSize, 512)) { first };
-            while (batch.Count < _options.BatchSize && _buffer.Reader.TryRead(out var work))
-                batch.Add(work);
+                var batch = new List<MulePendingWork>(Math.Min(_options.BatchSize, 512)) { first };
+                while (batch.Count < _options.BatchSize && _buffer.Reader.TryRead(out var work))
+                    batch.Add(work);
 
-            await PublishAsync(batch, stoppingToken);
+                await PublishAsync(batch, stoppingToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 
@@ -101,13 +106,28 @@ internal sealed class CrowCastPendingWorkPublisher : BackgroundService, IMulePen
         if (targets == null || targets.Count == 0)
             throw new ArgumentException("At least one CrowCast target is required.", nameof(targets));
 
-        return targets
-            .Select(target => (Target: target, Score: Score(actionId, target)))
-            .OrderByDescending(candidate => candidate.Score)
-            .ThenBy(candidate => candidate.Target)
-            .First()
-            .Target;
+        CrowCastNodeIdentity selected = null;
+        var selectedScore = ulong.MinValue;
+        foreach (var target in targets)
+        {
+            var score = Score(actionId, target);
+            if (IsPreferredCandidate(target, score, selected, selectedScore))
+            {
+                selected = target;
+                selectedScore = score;
+            }
+        }
+
+        return selected;
     }
+
+    internal static bool IsPreferredCandidate(
+        CrowCastNodeIdentity candidate,
+        ulong candidateScore,
+        CrowCastNodeIdentity selected,
+        ulong selectedScore)
+        => selected == null || candidateScore > selectedScore ||
+           (candidateScore == selectedScore && candidate.CompareTo(selected) < 0);
 
     private bool IsEnabled(MulePendingWorkReason reason) => reason switch
     {
@@ -125,9 +145,21 @@ internal sealed class CrowCastPendingWorkPublisher : BackgroundService, IMulePen
         const ulong offset = 14695981039346656037UL;
         const ulong prime = 1099511628211UL;
         var hash = offset;
-        foreach (var character in $"{actionId}|{target}")
+        foreach (var character in actionId.ToString())
         {
             hash ^= character;
+            hash *= prime;
+        }
+
+        hash ^= '|';
+        hash *= prime;
+
+        Span<byte> identity = stackalloc byte[32];
+        target.NodeId.Value.TryWriteBytes(identity[..16]);
+        target.Generation.Value.TryWriteBytes(identity[16..]);
+        foreach (var value in identity)
+        {
+            hash ^= value;
             hash *= prime;
         }
 
