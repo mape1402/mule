@@ -24,6 +24,7 @@ dotnet add package Mule.DurableActions.Redis
 dotnet add package Mule.DurableActions.FastLane.InMemory
 dotnet add package Mule.DurableActions.FastLane.Redis
 dotnet add package Mule.DurableActions.CrowCast
+dotnet add package CrowCast.Akka
 dotnet add package Mule.DurableActions.Testing
 ```
 
@@ -943,7 +944,7 @@ Foreground activation is nonblocking. After persistence, Mule only attempts an i
 
 ### Reactive Replica Recovery With CrowCast
 
-Install `Mule.DurableActions.CrowCast` when replicas share durable storage and should wake each other without constant polling. Configure CrowCast normally, then pass its builder through the Mule chain:
+Install `Mule.DurableActions.CrowCast` when replicas share durable storage and should wake each other without constant polling. Add a CrowCast transport such as `CrowCast.Akka`, configure it normally, then pass its builder through the Mule chain:
 
 ```csharp
 var crowCast = services.AddCrowCast(options =>
