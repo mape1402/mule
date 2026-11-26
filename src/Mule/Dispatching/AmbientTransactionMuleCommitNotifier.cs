@@ -13,19 +13,25 @@ internal sealed class AmbientTransactionMuleCommitNotifier : IMuleCommitNotifier
     private readonly MuleSettings _settings;
     private readonly ILogger<AmbientTransactionMuleCommitNotifier> _logger;
     private readonly MuleRuntimeMetrics _metrics;
+    private readonly IMulePendingWorkNotifier _pendingWorkNotifier;
+    private readonly TimeProvider _timeProvider;
 
     public AmbientTransactionMuleCommitNotifier(
         IMuleDispatchQueue dispatchQueue,
         MuleSchedulerSignal schedulerSignal,
         IOptions<MuleSettings> settings,
         ILogger<AmbientTransactionMuleCommitNotifier> logger = null,
-        MuleRuntimeMetrics metrics = null)
+        MuleRuntimeMetrics metrics = null,
+        IMulePendingWorkNotifier pendingWorkNotifier = null,
+        TimeProvider timeProvider = null)
     {
         _dispatchQueue = dispatchQueue ?? throw new ArgumentNullException(nameof(dispatchQueue));
         _schedulerSignal = schedulerSignal ?? throw new ArgumentNullException(nameof(schedulerSignal));
         _settings = settings?.Value ?? throw new ArgumentNullException(nameof(settings));
         _logger = logger ?? NullLogger<AmbientTransactionMuleCommitNotifier>.Instance;
         _metrics = metrics ?? new MuleRuntimeMetrics();
+        _pendingWorkNotifier = pendingWorkNotifier ?? new NoopMulePendingWorkNotifier();
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public ValueTask NotifySavedAsync(Ulid actionId, string lane, CancellationToken cancellationToken = default)
@@ -65,8 +71,29 @@ internal sealed class AmbientTransactionMuleCommitNotifier : IMuleCommitNotifier
 
         _metrics.RecordActivationOmitted();
         _schedulerSignal.SignalRecovery();
+        TryNotifyPendingWork(new MulePendingWork(
+            actionId,
+            lane,
+            _timeProvider.GetUtcNow(),
+            MulePendingWorkReason.QueueOverflow));
         _logger.LogDebug(
             "Mule action {MuleActionId} activation was coalesced because the immediate queue is full.",
             actionId);
+    }
+
+    private void TryNotifyPendingWork(MulePendingWork work)
+    {
+        try
+        {
+            _pendingWorkNotifier.TryNotify(work);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(
+                exception,
+                "Mule could not publish pending work {MuleActionId} for lane {MuleLane}.",
+                work.ActionId,
+                work.Lane);
+        }
     }
 }

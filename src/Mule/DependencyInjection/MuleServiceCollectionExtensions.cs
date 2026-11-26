@@ -28,6 +28,8 @@ public static class MuleServiceCollectionExtensions
         services.TryAddSingleton<IMuleActionExecutor>(provider => provider.GetRequiredService<MuleActionExecutor>());
         services.TryAddSingleton<MuleSchedulerSignal>();
         services.TryAddSingleton<MuleExecutionKeyCoordinator>();
+        services.TryAddSingleton<IMulePendingWorkNotifier, NoopMulePendingWorkNotifier>();
+        services.TryAddSingleton<IMulePendingWorkActivator, MulePendingWorkActivator>();
         services.TryAddSingleton<IMuleCommitNotifier, AmbientTransactionMuleCommitNotifier>();
         services.TryAddSingleton<IMuleReplayCommitNotifier, AmbientTransactionMuleReplayCommitNotifier>();
         services.TryAddSingleton(TimeProvider.System);
