@@ -212,15 +212,15 @@ public sealed class ControlPlaneServerTests
         Ulid actionId,
         long sequence,
         ControlPlaneEventKind kind) => new()
-    {
-        EventId = Ulid.NewUlid(),
-        Agent = identity,
-        Sequence = sequence,
-        Kind = kind,
-        PayloadType = ContractType.From($"mule.{kind.ToString().ToLowerInvariant()}.v1"),
-        OccurredOnUtc = DateTimeOffset.UtcNow,
-        ActionId = actionId,
-        ActionKey = ActionKey.From("billing.capture"),
-        Lane = "payments"
-    };
+        {
+            EventId = Ulid.NewUlid(),
+            Agent = identity,
+            Sequence = sequence,
+            Kind = kind,
+            PayloadType = ContractType.From($"mule.{kind.ToString().ToLowerInvariant()}.v1"),
+            OccurredOnUtc = DateTimeOffset.UtcNow,
+            ActionId = actionId,
+            ActionKey = ActionKey.From("billing.capture"),
+            Lane = "payments"
+        };
 }

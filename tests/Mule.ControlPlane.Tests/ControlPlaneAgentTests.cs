@@ -253,11 +253,17 @@ public sealed class ControlPlaneAgentTests
         Ulid actionId,
         long sequence,
         ControlPlaneEventKind kind) => new()
-    {
-        EventId = Ulid.NewUlid(), Agent = identity, Sequence = sequence, Kind = kind,
-        PayloadType = ContractType.From("mule.test.v1"), OccurredOnUtc = DateTimeOffset.UtcNow,
-        ActionId = actionId, ActionKey = ActionKey.From("testing.action"), Lane = MuleSettings.DefaultLane
-    };
+        {
+            EventId = Ulid.NewUlid(),
+            Agent = identity,
+            Sequence = sequence,
+            Kind = kind,
+            PayloadType = ContractType.From("mule.test.v1"),
+            OccurredOnUtc = DateTimeOffset.UtcNow,
+            ActionId = actionId,
+            ActionKey = ActionKey.From("testing.action"),
+            Lane = MuleSettings.DefaultLane
+        };
 
     public sealed record TestPayload(string Value);
 

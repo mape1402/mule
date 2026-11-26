@@ -122,28 +122,28 @@ internal static class EntityFrameworkControlPlaneJournalMapper
     public static ControlPlaneEventEnvelope ToEnvelope(
         MuleLifecycleJournalEntry value,
         ControlPlaneAgentIdentity dispatchingAgent = null) => new()
-    {
-        EventId = value.EventId,
-        Sequence = value.Sequence,
-        Agent = dispatchingAgent ?? new ControlPlaneAgentIdentity
         {
-            ServiceId = ServiceId.From(value.ServiceId),
-            Environment = EnvironmentId.From(value.Environment),
-            InstanceId = InstanceId.From(value.InstanceId),
-            ApplicationVersion = value.ApplicationVersion
-        },
-        Kind = (ControlPlaneEventKind)(int)value.Kind,
-        PayloadType = ContractType.From($"mule.{value.Kind.ToString().ToLowerInvariant()}.v1"),
-        Payload = value.Payload ?? Array.Empty<byte>(),
-        OccurredOnUtc = value.OccurredOnUtc,
-        ActionId = value.ActionId,
-        ActionKey = string.IsNullOrWhiteSpace(value.ActionKey) ? default : ActionKey.From(value.ActionKey),
-        Lane = value.Lane,
-        CorrelationId = value.CorrelationId,
-        Metadata = string.IsNullOrWhiteSpace(value.Metadata)
+            EventId = value.EventId,
+            Sequence = value.Sequence,
+            Agent = dispatchingAgent ?? new ControlPlaneAgentIdentity
+            {
+                ServiceId = ServiceId.From(value.ServiceId),
+                Environment = EnvironmentId.From(value.Environment),
+                InstanceId = InstanceId.From(value.InstanceId),
+                ApplicationVersion = value.ApplicationVersion
+            },
+            Kind = (ControlPlaneEventKind)(int)value.Kind,
+            PayloadType = ContractType.From($"mule.{value.Kind.ToString().ToLowerInvariant()}.v1"),
+            Payload = value.Payload ?? Array.Empty<byte>(),
+            OccurredOnUtc = value.OccurredOnUtc,
+            ActionId = value.ActionId,
+            ActionKey = string.IsNullOrWhiteSpace(value.ActionKey) ? default : ActionKey.From(value.ActionKey),
+            Lane = value.Lane,
+            CorrelationId = value.CorrelationId,
+            Metadata = string.IsNullOrWhiteSpace(value.Metadata)
             ? new Dictionary<string, string>()
             : JsonSerializer.Deserialize<Dictionary<string, string>>(value.Metadata, Json)
-    };
+        };
 }
 
 internal static class ControlPlaneSequence

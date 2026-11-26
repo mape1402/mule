@@ -112,10 +112,15 @@ public sealed class IndexModel : PageModel
     private ControlPlaneCommandEnvelope CreateCommand(ActionCommandRequest request, ControlPlaneCommandKind kind, ContractType payloadType, byte[] payload)
         => new()
         {
-            CommandId = Ulid.NewUlid(), Kind = kind,
-            ServiceId = ServiceId.From(request.ServiceId), Environment = EnvironmentId.From(request.Environment),
-            PayloadType = payloadType, Payload = payload, CreatedOnUtc = DateTimeOffset.UtcNow,
-            RequestedBy = User.Identity?.Name ?? "control-plane", Reason = request.Reason
+            CommandId = Ulid.NewUlid(),
+            Kind = kind,
+            ServiceId = ServiceId.From(request.ServiceId),
+            Environment = EnvironmentId.From(request.Environment),
+            PayloadType = payloadType,
+            Payload = payload,
+            CreatedOnUtc = DateTimeOffset.UtcNow,
+            RequestedBy = User.Identity?.Name ?? "control-plane",
+            Reason = request.Reason
         };
 
     private async ValueTask<bool> CanExecuteAsync()

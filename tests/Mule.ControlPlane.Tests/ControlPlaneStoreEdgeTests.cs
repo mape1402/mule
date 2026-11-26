@@ -176,24 +176,38 @@ public sealed class ControlPlaneStoreEdgeTests
             Assert.Equal(targeted.CommandId, claimed.CommandId);
             await store.RecordCommandResultAsync(new ControlPlaneCommandResult
             {
-                CommandId = Ulid.NewUlid(), Agent = identity, Status = ControlPlaneCommandStatus.Completed,
-                OccurredOnUtc = now, DispatchToken = claimed.DispatchToken
+                CommandId = Ulid.NewUlid(),
+                Agent = identity,
+                Status = ControlPlaneCommandStatus.Completed,
+                OccurredOnUtc = now,
+                DispatchToken = claimed.DispatchToken
             });
             await store.RecordCommandResultAsync(new ControlPlaneCommandResult
             {
-                CommandId = targeted.CommandId, Agent = identity, Status = ControlPlaneCommandStatus.Completed,
-                OccurredOnUtc = now, DispatchToken = Ulid.NewUlid()
+                CommandId = targeted.CommandId,
+                Agent = identity,
+                Status = ControlPlaneCommandStatus.Completed,
+                OccurredOnUtc = now,
+                DispatchToken = Ulid.NewUlid()
             });
             Assert.Null(await store.GetCommandResultAsync(targeted.CommandId));
             await store.RecordCommandResultAsync(new ControlPlaneCommandResult
             {
-                CommandId = targeted.CommandId, Agent = identity, Status = ControlPlaneCommandStatus.Completed,
-                OccurredOnUtc = now.AddSeconds(2), Message = "done", Payload = [7], DispatchToken = claimed.DispatchToken
+                CommandId = targeted.CommandId,
+                Agent = identity,
+                Status = ControlPlaneCommandStatus.Completed,
+                OccurredOnUtc = now.AddSeconds(2),
+                Message = "done",
+                Payload = [7],
+                DispatchToken = claimed.DispatchToken
             });
             await store.RecordCommandResultAsync(new ControlPlaneCommandResult
             {
-                CommandId = targeted.CommandId, Agent = identity, Status = ControlPlaneCommandStatus.Failed,
-                OccurredOnUtc = now.AddSeconds(3), DispatchToken = claimed.DispatchToken
+                CommandId = targeted.CommandId,
+                Agent = identity,
+                Status = ControlPlaneCommandStatus.Failed,
+                OccurredOnUtc = now.AddSeconds(3),
+                DispatchToken = claimed.DispatchToken
             });
         }
 
@@ -320,23 +334,34 @@ public sealed class ControlPlaneStoreEdgeTests
         ActionKey actionKey = default,
         string lane = "payments",
         IReadOnlyDictionary<string, string> metadata = null) => new()
-    {
-        EventId = Ulid.NewUlid(), Agent = identity, Sequence = sequence, Kind = kind,
-        PayloadType = ContractType.From("mule.event.v1"), Payload = payload ?? Array.Empty<byte>(),
-        OccurredOnUtc = occurredOnUtc, ActionId = actionId,
-        ActionKey = actionKey,
-        Lane = lane, CorrelationId = correlationId,
-        Metadata = metadata ?? new Dictionary<string, string>()
-    };
+        {
+            EventId = Ulid.NewUlid(),
+            Agent = identity,
+            Sequence = sequence,
+            Kind = kind,
+            PayloadType = ContractType.From("mule.event.v1"),
+            Payload = payload ?? Array.Empty<byte>(),
+            OccurredOnUtc = occurredOnUtc,
+            ActionId = actionId,
+            ActionKey = actionKey,
+            Lane = lane,
+            CorrelationId = correlationId,
+            Metadata = metadata ?? new Dictionary<string, string>()
+        };
 
     private static ControlPlaneCommandEnvelope Command(
         ControlPlaneAgentIdentity identity,
         DateTimeOffset created,
         InstanceId? target = null,
         DateTimeOffset? expires = null) => new()
-    {
-        CommandId = Ulid.NewUlid(), Kind = ControlPlaneCommandKind.CancelAction,
-        ServiceId = identity.ServiceId, Environment = identity.Environment, TargetInstanceId = target,
-        PayloadType = ContractType.From("mule.cancel-action.v1"), CreatedOnUtc = created, ExpiresOnUtc = expires
-    };
+        {
+            CommandId = Ulid.NewUlid(),
+            Kind = ControlPlaneCommandKind.CancelAction,
+            ServiceId = identity.ServiceId,
+            Environment = identity.Environment,
+            TargetInstanceId = target,
+            PayloadType = ContractType.From("mule.cancel-action.v1"),
+            CreatedOnUtc = created,
+            ExpiresOnUtc = expires
+        };
 }

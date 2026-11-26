@@ -4,6 +4,8 @@ using System.Diagnostics;
 
 public class MuleActionContext
 {
+    private MuleActionDeferral _deferral;
+
     public MuleActionContext(DurableAction action, IServiceProvider services)
     {
         Action = action ?? throw new ArgumentNullException(nameof(action));
@@ -30,6 +32,19 @@ public class MuleActionContext
 
     public IReadOnlyDictionary<string, string> Metadata
         => MuleTraceContext.Deserialize(Action.Metadata);
+
+    public void DeferUntil(DateTimeOffset notBeforeUtc, DeferralReason reason)
+    {
+        if (notBeforeUtc == default)
+            throw new ArgumentException("A valid deferral date is required.", nameof(notBeforeUtc));
+        if (string.IsNullOrWhiteSpace(reason.Value))
+            throw new ArgumentException("A deferral reason is required.", nameof(reason));
+
+        _deferral = new MuleActionDeferral(notBeforeUtc, reason);
+    }
+
+    internal MuleActionDeferral GetDeferral()
+        => _deferral;
 }
 
 public sealed class MuleActionContext<TPayload> : MuleActionContext
@@ -42,3 +57,5 @@ public sealed class MuleActionContext<TPayload> : MuleActionContext
 
     public TPayload Payload { get; }
 }
+
+internal sealed record MuleActionDeferral(DateTimeOffset NotBeforeUtc, DeferralReason Reason);
