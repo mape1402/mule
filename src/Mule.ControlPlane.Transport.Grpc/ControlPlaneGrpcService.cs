@@ -1,18 +1,15 @@
 namespace Mule.ControlPlane.Transport.Grpc;
 
 using global::Grpc.Core;
+using Microsoft.Extensions.DependencyInjection;
 using Mule.ControlPlane.Transport.Grpc.Protocol;
 
 internal sealed class ControlPlaneGrpcService : ControlPlaneStream.ControlPlaneStreamBase
 {
-    private readonly IControlPlaneIngestion _ingestion;
-    private readonly IControlPlaneCommandSource _commands;
+    private readonly IServiceScopeFactory _scopeFactory;
 
-    public ControlPlaneGrpcService(IControlPlaneIngestion ingestion, IControlPlaneCommandSource commands)
-    {
-        _ingestion = ingestion;
-        _commands = commands;
-    }
+    public ControlPlaneGrpcService(IServiceScopeFactory scopeFactory)
+        => _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
 
     public override async Task Connect(
         IAsyncStreamReader<AgentMessage> requestStream,
@@ -41,12 +38,14 @@ internal sealed class ControlPlaneGrpcService : ControlPlaneStream.ControlPlaneS
         SemaphoreSlim writeGate,
         CancellationToken cancellationToken)
     {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var ingestion = scope.ServiceProvider.GetRequiredService<IControlPlaneIngestion>();
         while (await requests.MoveNext(cancellationToken))
         {
             var message = requests.Current;
             if (message.Events != null)
             {
-                var acknowledgement = await _ingestion.IngestAsync(
+                var acknowledgement = await ingestion.IngestAsync(
                     identity,
                     message.Events.Events.Select(GrpcControlPlaneMapper.ToModel).ToArray(),
                     cancellationToken);
@@ -61,11 +60,11 @@ internal sealed class ControlPlaneGrpcService : ControlPlaneStream.ControlPlaneS
             }
             else if (message.Heartbeat != null)
             {
-                await _ingestion.RecordHeartbeatAsync(GrpcControlPlaneMapper.ToModel(message.Heartbeat), cancellationToken);
+                await ingestion.RecordHeartbeatAsync(GrpcControlPlaneMapper.ToModel(message.Heartbeat), cancellationToken);
             }
             else if (message.CommandResult != null)
             {
-                await _ingestion.RecordCommandResultAsync(GrpcControlPlaneMapper.ToModel(message.CommandResult), cancellationToken);
+                await ingestion.RecordCommandResultAsync(GrpcControlPlaneMapper.ToModel(message.CommandResult), cancellationToken);
             }
         }
     }
@@ -76,7 +75,9 @@ internal sealed class ControlPlaneGrpcService : ControlPlaneStream.ControlPlaneS
         SemaphoreSlim writeGate,
         CancellationToken cancellationToken)
     {
-        await foreach (var command in _commands.ReadAsync(identity, cancellationToken))
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var commands = scope.ServiceProvider.GetRequiredService<IControlPlaneCommandSource>();
+        await foreach (var command in commands.ReadAsync(identity, cancellationToken))
             await WriteAsync(responses, writeGate, new ServerMessage { Command = GrpcControlPlaneMapper.ToMessage(command) }, cancellationToken);
     }
 

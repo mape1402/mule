@@ -275,7 +275,43 @@ public sealed class GrpcControlPlaneEdgeTests
         Assert.Empty(values);
     }
 
-    private static TestServer CreateServer(bool emptyCommands = false)
+    [Fact]
+    public async Task DuplexServerUsesIndependentScopesForIngestionAndCommands()
+    {
+        using var server = CreateServer(configureServices: services =>
+        {
+            services.AddScoped<ScopeIdentity>();
+            services.AddSingleton<DuplexScopeProbe>();
+            services.Replace(ServiceDescriptor.Scoped<IControlPlaneIngestion, ScopedProbeIngestion>());
+            services.Replace(ServiceDescriptor.Scoped<IControlPlaneCommandSource, ScopedProbeCommandSource>());
+        });
+        using var channel = CreateChannel(server);
+        var client = new ControlPlaneStream.ControlPlaneStreamClient(channel);
+        using var call = client.Connect();
+        await call.RequestStream.WriteAsync(new AgentMessage
+        {
+            Hello = new HelloMessage { Agent = GrpcControlPlaneMapper.ToMessage(Identity()) }
+        });
+        Assert.True(await call.ResponseStream.MoveNext());
+
+        await call.RequestStream.WriteAsync(new AgentMessage
+        {
+            Heartbeat = GrpcControlPlaneMapper.ToMessage(new ControlPlaneHeartbeat
+            {
+                Agent = Identity(),
+                SentOnUtc = DateTimeOffset.UtcNow
+            })
+        });
+
+        var probe = server.Services.GetRequiredService<DuplexScopeProbe>();
+        var ingestionScope = await probe.IngestionScope.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var commandScope = await probe.CommandScope.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.NotEqual(ingestionScope, commandScope);
+    }
+
+    private static TestServer CreateServer(
+        bool emptyCommands = false,
+        Action<IServiceCollection> configureServices = null)
     {
 #pragma warning disable ASPDEPR004
         var server = new TestServer(new WebHostBuilder()
@@ -286,6 +322,7 @@ public sealed class GrpcControlPlaneEdgeTests
                     .UseGrpcServer());
                 if (emptyCommands)
                     services.Replace(ServiceDescriptor.Singleton<IControlPlaneCommandSource, EmptyCommandSource>());
+                configureServices?.Invoke(services);
             })
             .Configure(app =>
             {
@@ -436,5 +473,50 @@ public sealed class GrpcControlPlaneEdgeTests
 
         public ValueTask RecordCommandResultAsync(ControlPlaneCommandResult result, CancellationToken cancellationToken = default)
             => ValueTask.CompletedTask;
+    }
+
+    private sealed class ScopeIdentity
+    {
+        public Guid Value { get; } = Guid.NewGuid();
+    }
+
+    private sealed class DuplexScopeProbe
+    {
+        public TaskCompletionSource<Guid> IngestionScope { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<Guid> CommandScope { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class ScopedProbeIngestion(ScopeIdentity identity, DuplexScopeProbe probe) : IControlPlaneIngestion
+    {
+        public ValueTask<ControlPlaneEventAck> IngestAsync(
+            ControlPlaneAgentIdentity agent,
+            IReadOnlyCollection<ControlPlaneEventEnvelope> events,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(new ControlPlaneEventAck());
+
+        public ValueTask RecordHeartbeatAsync(
+            ControlPlaneHeartbeat heartbeat,
+            CancellationToken cancellationToken = default)
+        {
+            probe.IngestionScope.TrySetResult(identity.Value);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask RecordCommandResultAsync(
+            ControlPlaneCommandResult result,
+            CancellationToken cancellationToken = default)
+            => ValueTask.CompletedTask;
+    }
+
+    private sealed class ScopedProbeCommandSource(ScopeIdentity identity, DuplexScopeProbe probe) : IControlPlaneCommandSource
+    {
+        public async IAsyncEnumerable<ControlPlaneCommandEnvelope> ReadAsync(
+            ControlPlaneAgentIdentity agent,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            probe.CommandScope.TrySetResult(identity.Value);
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            yield break;
+        }
     }
 }
