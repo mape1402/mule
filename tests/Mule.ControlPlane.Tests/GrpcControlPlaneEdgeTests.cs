@@ -357,9 +357,12 @@ public sealed class GrpcControlPlaneEdgeTests
 
     private static ControlPlaneCommandEnvelope Command() => new()
     {
-        CommandId = Ulid.NewUlid(), Kind = ControlPlaneCommandKind.CancelAction,
-        ServiceId = Identity().ServiceId, Environment = Identity().Environment,
-        PayloadType = ContractType.From("mule.cancel-action.v1"), CreatedOnUtc = DateTimeOffset.UtcNow
+        CommandId = Ulid.NewUlid(),
+        Kind = ControlPlaneCommandKind.CancelAction,
+        ServiceId = Identity().ServiceId,
+        Environment = Identity().Environment,
+        PayloadType = ContractType.From("mule.cancel-action.v1"),
+        CreatedOnUtc = DateTimeOffset.UtcNow
     };
 
     private sealed class SequenceReader<T>(params T[] values) : IAsyncStreamReader<T>

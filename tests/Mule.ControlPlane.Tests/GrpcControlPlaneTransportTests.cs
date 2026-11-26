@@ -58,11 +58,15 @@ public sealed class GrpcControlPlaneTransportTests
         var actionId = Ulid.NewUlid();
         var envelope = new ControlPlaneEventEnvelope
         {
-            EventId = Ulid.NewUlid(), Agent = identity, Sequence = 1,
+            EventId = Ulid.NewUlid(),
+            Agent = identity,
+            Sequence = 1,
             Kind = ControlPlaneEventKind.ActionCreated,
             PayloadType = ContractType.From("mule.actioncreated.v1"),
             OccurredOnUtc = DateTimeOffset.UtcNow,
-            ActionId = actionId, ActionKey = ActionKey.From("grpc.action"), Lane = "grpc"
+            ActionId = actionId,
+            ActionKey = ActionKey.From("grpc.action"),
+            Lane = "grpc"
         };
 
         var acknowledgement = await transport.SendEventsAsync(identity, [envelope]);
@@ -84,8 +88,10 @@ public sealed class GrpcControlPlaneTransportTests
 
         var command = new ControlPlaneCommandEnvelope
         {
-            CommandId = Ulid.NewUlid(), Kind = ControlPlaneCommandKind.CancelAction,
-            ServiceId = identity.ServiceId, Environment = identity.Environment,
+            CommandId = Ulid.NewUlid(),
+            Kind = ControlPlaneCommandKind.CancelAction,
+            ServiceId = identity.ServiceId,
+            Environment = identity.Environment,
             PayloadType = ContractType.From("mule.cancel-action.v1"),
             CreatedOnUtc = DateTimeOffset.UtcNow
         };

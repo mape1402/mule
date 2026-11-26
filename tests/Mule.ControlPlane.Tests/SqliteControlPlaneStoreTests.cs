@@ -99,31 +99,31 @@ public sealed class SqliteControlPlaneStoreTests
         long sequence,
         ControlPlaneEventKind kind,
         DateTimeOffset occurredOnUtc) => new()
-    {
-        EventId = Ulid.NewUlid(),
-        Agent = identity,
-        Sequence = sequence,
-        Kind = kind,
-        PayloadType = ContractType.From($"mule.{kind.ToString().ToLowerInvariant()}.v1"),
-        OccurredOnUtc = occurredOnUtc,
-        ActionId = actionId,
-        ActionKey = ActionKey.From("billing.capture"),
-        Lane = "payments"
-    };
+        {
+            EventId = Ulid.NewUlid(),
+            Agent = identity,
+            Sequence = sequence,
+            Kind = kind,
+            PayloadType = ContractType.From($"mule.{kind.ToString().ToLowerInvariant()}.v1"),
+            OccurredOnUtc = occurredOnUtc,
+            ActionId = actionId,
+            ActionKey = ActionKey.From("billing.capture"),
+            Lane = "payments"
+        };
 
     private static ControlPlaneCommandEnvelope Command(
         ControlPlaneAgentIdentity identity,
         DateTimeOffset createdOnUtc,
         DateTimeOffset expiresOnUtc) => new()
-    {
-        CommandId = Ulid.NewUlid(),
-        Kind = ControlPlaneCommandKind.CancelAction,
-        ServiceId = identity.ServiceId,
-        Environment = identity.Environment,
-        PayloadType = ContractType.From("mule.cancel-action.v1"),
-        CreatedOnUtc = createdOnUtc,
-        ExpiresOnUtc = expiresOnUtc
-    };
+        {
+            CommandId = Ulid.NewUlid(),
+            Kind = ControlPlaneCommandKind.CancelAction,
+            ServiceId = identity.ServiceId,
+            Environment = identity.Environment,
+            PayloadType = ContractType.From("mule.cancel-action.v1"),
+            CreatedOnUtc = createdOnUtc,
+            ExpiresOnUtc = expiresOnUtc
+        };
 
     private sealed class SqliteDatabase : IAsyncDisposable
     {

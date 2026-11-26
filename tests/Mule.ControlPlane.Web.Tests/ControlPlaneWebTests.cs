@@ -480,18 +480,18 @@ public sealed partial class ControlPlaneWebTests
         ControlPlaneEventKind kind,
         DateTimeOffset occurredOnUtc,
         byte[] payload = null) => new()
-    {
-        EventId = Ulid.NewUlid(),
-        Agent = Identity(),
-        Sequence = sequence,
-        Kind = kind,
-        PayloadType = ContractType.From($"mule.{kind.ToString().ToLowerInvariant()}.v1"),
-        Payload = payload ?? Array.Empty<byte>(),
-        OccurredOnUtc = occurredOnUtc,
-        ActionId = actionId,
-        ActionKey = ActionKey.From("billing.capture"),
-        Lane = "payments"
-    };
+        {
+            EventId = Ulid.NewUlid(),
+            Agent = Identity(),
+            Sequence = sequence,
+            Kind = kind,
+            PayloadType = ContractType.From($"mule.{kind.ToString().ToLowerInvariant()}.v1"),
+            Payload = payload ?? Array.Empty<byte>(),
+            OccurredOnUtc = occurredOnUtc,
+            ActionId = actionId,
+            ActionKey = ActionKey.From("billing.capture"),
+            Lane = "payments"
+        };
 
     private static async Task<HttpResponseMessage> SendActionCommandAsync(HttpClient client, string handler, object body)
     {

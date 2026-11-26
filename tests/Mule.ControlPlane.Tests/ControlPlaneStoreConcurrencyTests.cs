@@ -161,17 +161,17 @@ public sealed class ControlPlaneStoreConcurrencyTests
         Assert.False(InvokeStatic<bool>("CanClaim", leaseMissing, identity.InstanceId.Value, now));
 
         foreach (var status in Enum.GetValues<ControlPlaneCommandStatus>())
-        foreach (var lease in new DateTimeOffset?[] { null, now.AddMinutes(-1), now.AddMinutes(1) })
-        foreach (var expiration in new DateTimeOffset?[] { null, now.AddMinutes(-1), now.AddMinutes(1) })
-        foreach (var target in new[] { null, identity.InstanceId.Value, "another" })
-        {
-            var candidate = Record(Command(identity));
-            candidate.Status = status;
-            candidate.LeaseExpiresOnUtc = lease;
-            candidate.ExpiresOnUtc = expiration;
-            candidate.TargetInstanceId = target;
-            _ = InvokeStatic<bool>("CanClaim", candidate, identity.InstanceId.Value, now);
-        }
+            foreach (var lease in new DateTimeOffset?[] { null, now.AddMinutes(-1), now.AddMinutes(1) })
+                foreach (var expiration in new DateTimeOffset?[] { null, now.AddMinutes(-1), now.AddMinutes(1) })
+                    foreach (var target in new[] { null, identity.InstanceId.Value, "another" })
+                    {
+                        var candidate = Record(Command(identity));
+                        candidate.Status = status;
+                        candidate.LeaseExpiresOnUtc = lease;
+                        candidate.ExpiresOnUtc = expiration;
+                        candidate.TargetInstanceId = target;
+                        _ = InvokeStatic<bool>("CanClaim", candidate, identity.InstanceId.Value, now);
+                    }
 
         Assert.Equal(TimeSpan.FromSeconds(3), InvokeStatic<TimeSpan>("Normalize", TimeSpan.Zero, TimeSpan.FromSeconds(3)));
         Assert.Equal(TimeSpan.FromSeconds(2), InvokeStatic<TimeSpan>("Normalize", TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3)));
@@ -243,10 +243,18 @@ public sealed class ControlPlaneStoreConcurrencyTests
         });
         var rawEvent = new ControlPlaneStoredEvent
         {
-            EventId = Ulid.NewUlid(), ServiceId = identity.ServiceId.Value, Environment = identity.Environment.Value,
-            InstanceId = identity.InstanceId.Value, Sequence = 1, Kind = ControlPlaneEventKind.ActionCreated,
-            PayloadType = "mule.raw.v1", Payload = null, OccurredOnUtc = now, ActionId = actionId,
-            ActionKey = null, Metadata = null
+            EventId = Ulid.NewUlid(),
+            ServiceId = identity.ServiceId.Value,
+            Environment = identity.Environment.Value,
+            InstanceId = identity.InstanceId.Value,
+            Sequence = 1,
+            Kind = ControlPlaneEventKind.ActionCreated,
+            PayloadType = "mule.raw.v1",
+            Payload = null,
+            OccurredOnUtc = now,
+            ActionId = actionId,
+            ActionKey = null,
+            Metadata = null
         };
         var command = Record(Command(identity));
         command.Status = ControlPlaneCommandStatus.Completed;
@@ -379,16 +387,24 @@ public sealed class ControlPlaneStoreConcurrencyTests
 
     private static ControlPlaneEventEnvelope Event(ControlPlaneAgentIdentity identity, long sequence) => new()
     {
-        EventId = Ulid.NewUlid(), Agent = identity, Sequence = sequence,
-        Kind = ControlPlaneEventKind.ActionCreated, PayloadType = ContractType.From("mule.created.v1"),
-        OccurredOnUtc = DateTimeOffset.UtcNow, ActionId = Ulid.NewUlid(), ActionKey = ActionKey.From("store.action")
+        EventId = Ulid.NewUlid(),
+        Agent = identity,
+        Sequence = sequence,
+        Kind = ControlPlaneEventKind.ActionCreated,
+        PayloadType = ContractType.From("mule.created.v1"),
+        OccurredOnUtc = DateTimeOffset.UtcNow,
+        ActionId = Ulid.NewUlid(),
+        ActionKey = ActionKey.From("store.action")
     };
 
     private static ControlPlaneCommandEnvelope Command(ControlPlaneAgentIdentity identity) => new()
     {
-        CommandId = Ulid.NewUlid(), Kind = ControlPlaneCommandKind.CancelAction,
-        ServiceId = identity.ServiceId, Environment = identity.Environment,
-        PayloadType = ContractType.From("mule.cancel-action.v1"), CreatedOnUtc = DateTimeOffset.UtcNow
+        CommandId = Ulid.NewUlid(),
+        Kind = ControlPlaneCommandKind.CancelAction,
+        ServiceId = identity.ServiceId,
+        Environment = identity.Environment,
+        PayloadType = ContractType.From("mule.cancel-action.v1"),
+        CreatedOnUtc = DateTimeOffset.UtcNow
     };
 
     private static ControlPlaneCommandRecord Record(ControlPlaneCommandEnvelope value) => new()
