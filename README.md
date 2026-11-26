@@ -985,7 +985,7 @@ CrowCast messages are deliberately not a second source of truth. They contain ac
 | `NotifyOnDeferral` | `true` | Shares cooperative deferral availability with a peer. |
 | `ReconciliationInterval` | disabled | Optional coordinator scan that recovers from missed best-effort hints. |
 
-See [`samples/Mule.Samples.CrowCast`](samples/Mule.Samples.CrowCast) for a two-replica SQLite example that forces spillover, and [`benchmarks/Mule.Benchmarks`](benchmarks/Mule.Benchmarks) for the routing benchmark.
+See [`samples/Mule.Samples.CrowCast`](samples/Mule.Samples.CrowCast) for a two-replica SQLite example that forces spillover. The [`benchmarks`](benchmarks) directory contains both the end-to-end SQL Server load test and the routing microbenchmark.
 
 `CleanupMode` controls completed action retention:
 
