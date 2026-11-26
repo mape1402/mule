@@ -50,6 +50,7 @@ body:has(.mule-actions-reference) {
 }
 
 .mule-grid-commandbar {
+    position: relative;
     display: flex;
     min-width: 0;
     align-items: center;
@@ -99,6 +100,25 @@ body:has(.mule-actions-reference) {
     gap: 2px;
 }
 
+.mule-actions-workspace.inspector-open .mule-search-box {
+    width: min(210px, 24vw);
+    min-width: 140px;
+}
+
+.mule-actions-workspace.inspector-open .mule-status-tabs {
+    flex: 1;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.mule-actions-workspace.inspector-open .mule-status-tabs::-webkit-scrollbar {
+    display: none;
+}
+
+.mule-actions-workspace.inspector-open .mule-status-tabs button {
+    padding-inline: 6px;
+}
+
 .mule-status-tabs button {
     height: 27px;
     padding: 0 8px;
@@ -130,12 +150,25 @@ body:has(.mule-actions-reference) {
 }
 
 .mule-commandbar-end [data-feedback] {
-    max-width: 12rem;
+    position: absolute;
+    z-index: 4;
+    top: calc(100% + 8px);
+    right: 8px;
+    max-width: min(22rem, calc(100% - 16px));
     overflow: hidden;
+    padding: 6px 9px;
+    border: 1px solid color-mix(in srgb, var(--mule-primary) 30%, var(--mule-border));
+    border-radius: 6px;
+    background: var(--mule-surface);
+    box-shadow: 0 8px 20px color-mix(in srgb, var(--z-shadow, #000) 16%, transparent);
     color: var(--mule-primary);
-    font-size: 9px;
+    font-size: 10px;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.mule-commandbar-end [data-feedback]:empty {
+    display: none;
 }
 
 .mule-commandbar-end [data-feedback].danger {
@@ -208,6 +241,7 @@ body:has(.mule-actions-reference) {
 }
 
 .mule-action-cell,
+.mule-service-cell > span,
 .mule-relative-time {
     display: grid;
     min-width: 0;
@@ -216,6 +250,8 @@ body:has(.mule-actions-reference) {
 
 .mule-action-cell strong,
 .mule-action-cell small,
+.mule-service-cell strong,
+.mule-service-cell small,
 .mule-relative-time strong,
 .mule-relative-time small {
     overflow: hidden;
@@ -224,15 +260,58 @@ body:has(.mule-actions-reference) {
 }
 
 .mule-action-cell strong,
+.mule-service-cell strong,
 .mule-relative-time strong {
     color: var(--mule-text);
     font-size: 10px;
 }
 
 .mule-action-cell small,
+.mule-service-cell small,
 .mule-relative-time small {
     color: var(--mule-muted);
     font-size: 8px;
+}
+
+.mule-service-cell,
+.mule-copy-cell,
+.mule-copy-line,
+.mule-metadata-value {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 5px;
+}
+
+.mule-service-cell > span,
+.mule-copy-cell > span,
+.mule-copy-line > :first-child,
+.mule-metadata-value > dd {
+    min-width: 0;
+    flex: 1;
+}
+
+.mule-copy-button {
+    display: grid;
+    width: 23px;
+    height: 23px;
+    min-width: 23px;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--mule-muted);
+    cursor: pointer;
+    font-size: 10px;
+    opacity: .55;
+}
+
+.mule-copy-button:hover,
+.mule-copy-button:focus-visible {
+    background: color-mix(in srgb, var(--mule-primary) 10%, transparent);
+    color: var(--mule-primary);
+    opacity: 1;
 }
 
 .mule-mono-cell {
@@ -362,6 +441,10 @@ body:has(.mule-actions-reference) {
     white-space: nowrap;
 }
 
+.mule-copy-line {
+    max-width: 250px;
+}
+
 .mule-inspector-content {
     min-height: 0;
     overflow: auto;
@@ -431,6 +514,16 @@ body:has(.mule-actions-reference) {
     white-space: nowrap;
 }
 
+.mule-metadata-value {
+    width: 100%;
+}
+
+.mule-metadata-value .mule-copy-button {
+    width: 20px;
+    height: 20px;
+    min-width: 20px;
+}
+
 .mule-error {
     margin-top: 12px;
     border-top: 1px solid var(--mule-border);
@@ -443,6 +536,13 @@ body:has(.mule-actions-reference) {
     cursor: pointer;
     font-size: 9px;
     font-weight: 700;
+}
+
+.mule-error-tools {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: -28px;
+    padding-bottom: 5px;
 }
 
 .mule-error pre {

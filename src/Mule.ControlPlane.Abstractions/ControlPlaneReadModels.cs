@@ -22,6 +22,7 @@ public sealed record ControlPlaneActionSummary
     public required Ulid ActionId { get; init; }
     public required ServiceId ServiceId { get; init; }
     public required EnvironmentId Environment { get; init; }
+    public required InstanceId InstanceId { get; init; }
     public required ActionKey ActionKey { get; init; }
     public string Lane { get; init; }
     public string TraceId { get; init; }

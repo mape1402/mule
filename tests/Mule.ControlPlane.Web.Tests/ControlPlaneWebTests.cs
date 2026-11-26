@@ -45,6 +45,8 @@ public sealed partial class ControlPlaneWebTests
             if (path == "/operations/actions")
             {
                 Assert.Contains("data-command-dialog", html);
+                Assert.Contains("data-copy-error", html);
+                Assert.Contains("bootstrap-icons", html);
             }
             if (path is "/operations/actions" or "/operations/agents" or "/operations/commands")
                 Assert.DoesNotContain("ag-theme-quartz.css", html, StringComparison.Ordinal);
@@ -82,6 +84,9 @@ public sealed partial class ControlPlaneWebTests
         Assert.Contains("new ResizeObserver", dashboard);
         Assert.Contains("agGrid.themeQuartz.withParams", actions);
         Assert.Contains("field: 'traceId'", actions);
+        Assert.Contains("headerName: 'Service / Agent'", actions);
+        Assert.Contains("serviceAgentCell", actions);
+        Assert.Contains("navigator.clipboard.writeText", actions);
         Assert.Contains("Attempt ${event.attempt", actions);
         Assert.Contains("grid.sizeColumnsToFit()", actions);
         Assert.Contains("dialog.showModal()", actions);
@@ -117,6 +122,7 @@ public sealed partial class ControlPlaneWebTests
 
         Assert.Equal(actionId.ToString(), item.GetProperty("actionId").GetString());
         Assert.Equal("billing", item.GetProperty("serviceId").GetString());
+        Assert.Equal("billing-1", item.GetProperty("instanceId").GetString());
         Assert.Equal("test", item.GetProperty("environment").GetString());
         Assert.Equal("billing.capture", item.GetProperty("actionKey").GetString());
         Assert.Equal("Pending", item.GetProperty("status").GetString());
