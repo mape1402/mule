@@ -47,32 +47,24 @@ public sealed class CrowCastPendingWorkHandlerTests
     }
 
     [Fact]
-    public async Task Recovery_Events_Should_Wake_On_Failure_And_Local_Coordinator()
+    public async Task Recovery_Events_Should_Wake_On_Replica_Failure()
     {
-        var local = CrowCastNodeIdentity.New();
         var remote = CrowCastNodeIdentity.New();
-        var crowCast = Substitute.For<ICrowCast>();
-        crowCast.LocalNode.Returns(local);
         var activator = Substitute.For<IMulePendingWorkActivator>();
-        var handler = new CrowCastRecoveryEventHandler(crowCast, activator);
+        var handler = new CrowCastRecoveryEventHandler(activator);
         var now = DateTimeOffset.UtcNow;
 
-        Assert.Throws<ArgumentNullException>(() => new CrowCastRecoveryEventHandler(null, activator));
-        Assert.Throws<ArgumentNullException>(() => new CrowCastRecoveryEventHandler(crowCast, null));
+        Assert.Throws<ArgumentNullException>(() => new CrowCastRecoveryEventHandler(null));
 
         await handler.HandleAsync(new CrowCastMemberChanged(null, Member(remote, CrowCastMemberStatus.Alive), now), CancellationToken.None);
         await handler.HandleAsync(new CrowCastMemberChanged(null, Member(remote, CrowCastMemberStatus.Suspect), now), CancellationToken.None);
         await handler.HandleAsync(new CrowCastMemberChanged(null, Member(remote, CrowCastMemberStatus.Dead), now), CancellationToken.None);
         await handler.HandleAsync(new CrowCastMemberChanged(null, Member(remote, CrowCastMemberStatus.Left), now), CancellationToken.None);
-        await handler.HandleAsync(new CrowCastCoordinatorChanged(null, remote, now), CancellationToken.None);
-        await handler.HandleAsync(new CrowCastCoordinatorChanged(remote, local, now), CancellationToken.None);
 
-        activator.Received(3).SignalRecovery();
+        activator.Received(2).SignalRecovery();
 
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            handler.HandleAsync(new CrowCastCoordinatorChanged(null, local, now), cancellation.Token).AsTask());
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             handler.HandleAsync(new CrowCastMemberChanged(null, Member(remote, CrowCastMemberStatus.Dead), now), cancellation.Token).AsTask());
     }
