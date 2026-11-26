@@ -55,12 +55,7 @@ public sealed class CrowCastFunctionalTests
             seedRuntime.Release();
             await recorder.WaitForTotalAsync(ids.Count, TimeSpan.FromSeconds(20));
 
-            int completed;
-            using (var scope = seed.Services.CreateScope())
-            {
-                var db = scope.ServiceProvider.GetRequiredService<MuleDbContext>();
-                completed = await db.Actions.CountAsync(action => action.Status == DurableActionStatus.Completed);
-            }
+            var completed = await WaitForCompletedAsync(seed, ids.Count, TimeSpan.FromSeconds(10));
 
             Assert.Equal(ids.Count, completed);
             Assert.Equal(ids.Count, recorder.UniqueActionCount);
@@ -153,6 +148,20 @@ public sealed class CrowCastFunctionalTests
         }
 
         throw new TimeoutException("CrowCast replicas did not converge before timeout.");
+    }
+
+    private static async Task<int> WaitForCompletedAsync(IHost host, int expected, TimeSpan timeout)
+    {
+        var deadline = DateTimeOffset.UtcNow.Add(timeout);
+        while (true)
+        {
+            using var scope = host.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<MuleDbContext>();
+            var completed = await db.Actions.CountAsync(action => action.Status == DurableActionStatus.Completed);
+            if (completed == expected || DateTimeOffset.UtcNow >= deadline)
+                return completed;
+            await Task.Delay(25);
+        }
     }
 
     private static int GetFreePort()
