@@ -14,6 +14,7 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
     private readonly MuleSettings _settings;
     private readonly MuleRuntimeMetrics _metrics;
     private readonly ILogger<MuleActionExecutor> _logger;
+    private readonly IMulePendingWorkNotifier _pendingWorkNotifier;
     private readonly object _gate = new();
     private readonly Dictionary<string, LaneExecutor> _lanes = new(StringComparer.OrdinalIgnoreCase);
     private CancellationToken _stoppingToken;
@@ -24,7 +25,8 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
         IOptions<MuleSettings> settings,
         MuleRuntimeMetrics metrics,
         ILogger<MuleActionExecutor> logger,
-        TimeProvider timeProvider = null)
+        TimeProvider timeProvider = null,
+        IMulePendingWorkNotifier pendingWorkNotifier = null)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _schedulerSignal = schedulerSignal ?? throw new ArgumentNullException(nameof(schedulerSignal));
@@ -32,6 +34,7 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
         _metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _pendingWorkNotifier = pendingWorkNotifier ?? new NoopMulePendingWorkNotifier();
     }
 
     public IReadOnlyCollection<Task> Start(CancellationToken stoppingToken)
@@ -250,8 +253,16 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
                 action.ConcurrencyToken,
                 action.Lane);
 
-            if (_settings.RecoveryMode == MuleRecoveryMode.Scheduled && nextAttemptOnUtc != null)
-                _schedulerSignal.SignalRecoveryAt(nextAttemptOnUtc.Value);
+            if (applied && nextAttemptOnUtc != null)
+            {
+                if (_settings.RecoveryMode == MuleRecoveryMode.Scheduled)
+                    _schedulerSignal.SignalRecoveryAt(nextAttemptOnUtc.Value);
+                TryNotifyPendingWork(new MulePendingWork(
+                    action.Id,
+                    action.Lane,
+                    nextAttemptOnUtc.Value,
+                    MulePendingWorkReason.Retry));
+            }
 
             return;
         }
@@ -278,6 +289,11 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
                     action.Lane,
                     deferredUntilUtc,
                     deferral.Reason.Value);
+                TryNotifyPendingWork(new MulePendingWork(
+                    action.Id,
+                    action.Lane,
+                    deferredUntilUtc.Value,
+                    MulePendingWorkReason.Deferred));
             }
             else
             {
@@ -394,6 +410,22 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
         => storage as IMuleExecutionStorage
             ?? throw new NotSupportedException(
                 $"Storage '{storage.GetType().FullName}' does not support cooperative deferral.");
+
+    private void TryNotifyPendingWork(MulePendingWork work)
+    {
+        try
+        {
+            _pendingWorkNotifier.TryNotify(work);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(
+                exception,
+                "Mule could not publish pending work {MuleActionId} for lane {MuleLane}.",
+                work.ActionId,
+                work.Lane);
+        }
+    }
 
     private sealed record ExecutionItem(
         DurableAction Action,
