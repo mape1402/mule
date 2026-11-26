@@ -760,23 +760,35 @@ public sealed class CoreCoverageTests
             .AddSingleton(new ServiceActionProbe())
             .AddSingleton<IMuleSerializer, JsonMuleSerializer>()
             .BuildServiceProvider();
+        var pendingWork = Substitute.For<IMulePendingWorkNotifier>();
         var executor = new MuleActionExecutor(
             services.GetRequiredService<IServiceScopeFactory>(),
             new MuleSchedulerSignal(),
             Options.Create(new MuleSettings
             {
                 MinimumDeferralDelay = TimeSpan.Zero,
-                MaxAttempts = 1
+                MaxAttempts = 2,
+                RecoveryMode = MuleRecoveryMode.Scheduled
             }),
             new MuleRuntimeMetrics(),
-            NullLogger<MuleActionExecutor>.Instance);
+            NullLogger<MuleActionExecutor>.Instance,
+            pendingWorkNotifier: pendingWork);
 
         await InvokeExecutorActionAsync(executor, CreateStoredAction("fail"), CancellationToken.None);
+        pendingWork.DidNotReceiveWithAnyArgs().TryNotify(default);
+        executionStorage.FailClaimAsync(
+                Arg.Any<Ulid>(), Arg.Any<Ulid>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset?>(), Arg.Any<CancellationToken>())
+            .Returns(MuleActionTransitionOutcome.Applied);
+        await InvokeExecutorActionAsync(executor, CreateStoredAction("fail"), CancellationToken.None);
+        pendingWork.Received(1).TryNotify(Arg.Is<MulePendingWork>(work =>
+            work.Reason == MulePendingWorkReason.Retry));
         await InvokeExecutorActionAsync(executor, CreateStoredAction("defer"), CancellationToken.None);
         executionStorage.DeferClaimAsync(
                 Arg.Any<Ulid>(), Arg.Any<Ulid>(), Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset>(), Arg.Any<DeferralReason>(), Arg.Any<CancellationToken>())
             .Returns(MuleActionTransitionOutcome.Applied);
         await InvokeExecutorActionAsync(executor, CreateStoredAction("defer"), CancellationToken.None);
+        pendingWork.Received(1).TryNotify(Arg.Is<MulePendingWork>(work =>
+            work.Reason == MulePendingWorkReason.Deferred));
         await InvokeExecutorActionAsync(executor, CreateStoredAction("defer-future"), CancellationToken.None);
         await InvokeExecutorActionAsync(executor, CreateStoredAction("complete"), CancellationToken.None);
         using var cancelled = new CancellationTokenSource();
@@ -798,6 +810,10 @@ public sealed class CoreCoverageTests
             NullLogger<MuleActionExecutor>.Instance);
         await Assert.ThrowsAsync<NotSupportedException>(() =>
             InvokeExecutorActionAsync(legacyExecutor, CreateStoredAction("defer"), CancellationToken.None));
+
+        pendingWork.TryNotify(Arg.Any<MulePendingWork>()).Returns(_ => throw new InvalidOperationException("transport failed"));
+        await InvokeExecutorActionAsync(executor, CreateStoredAction("fail"), CancellationToken.None);
+        await InvokeExecutorActionAsync(executor, CreateStoredAction("defer"), CancellationToken.None);
 
         static ValueTask Defer(MuleActionContext<Payload> context)
         {
