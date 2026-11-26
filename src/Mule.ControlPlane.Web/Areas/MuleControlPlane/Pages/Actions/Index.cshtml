@@ -3,40 +3,59 @@
 @model Mule.ControlPlane.Web.Areas.MuleControlPlane.Pages.Actions.IndexModel
 @{ ViewData["Title"] = "Actions"; }
 @section Head {
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/styles/ag-grid.css" />
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/styles/ag-theme-quartz.css" />
     <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane-actions.css" asp-append-version="true" />
 }
-<main class="mcp-catalog" data-mcp-actions data-source="@Url.Page(null, "List")" data-events="@Url.Page(null, "Events")" data-cancel="@Url.Page(null, "Cancel")" data-replay="@Url.Page(null, "Replay")">
+<main class="mule-actions-reference" data-mcp-actions data-source="@Url.Page(null, "List")" data-events="@Url.Page(null, "Events")" data-cancel="@Url.Page(null, "Cancel")" data-replay="@Url.Page(null, "Replay")">
     @Html.AntiForgeryToken()
-    <div class="mcp-grid-toolbar">
-        <label class="mcp-search"><input type="search" data-search placeholder="Search trace, action, correlation, or ID" aria-label="Search actions" /></label>
-        <label class="mcp-filter"><span>Status</span><select data-status aria-label="Status"><option value="">All</option>@foreach (var status in Enum.GetNames<DurableActionStatus>()) { <option value="@status">@status</option> }</select></label>
-        <div class="mcp-toolbar-summary"><span data-result-count>0 actions</span><span data-feedback role="status" aria-live="polite"></span></div>
-        <button type="button" class="mcp-icon-button" data-refresh title="Refresh" aria-label="Refresh"><span aria-hidden="true">&#8635;</span></button>
-    </div>
-    <section class="mcp-action-workspace">
-        <div id="mcpActionsGrid" class="ag-theme-quartz mcp-grid" aria-label="Durable actions"></div>
-        <aside class="mcp-inspector" data-inspector aria-label="Action details" hidden>
-            <header class="mcp-inspector-header">
-                <div><span class="mcp-status" data-inspector-status></span><strong data-inspector-action></strong><small class="mcp-id" data-inspector-id></small></div>
-                <button type="button" class="mcp-icon-button" data-inspector-close aria-label="Close">&#10005;</button>
+    <section class="mule-actions-workspace" data-workspace>
+        <section class="mule-grid-surface" aria-label="Durable actions data grid">
+            <div class="mule-grid-commandbar">
+                <label class="mule-search-box">
+                    <span aria-hidden="true">&#8981;</span>
+                    <input type="search" data-search placeholder="Search action, trace, correlation, or ID" aria-label="Search actions" autocomplete="off" />
+                </label>
+                <div class="mule-status-tabs" role="group" aria-label="Status filter">
+                    <button type="button" data-status-value="" aria-pressed="true">All</button>
+                    <button type="button" data-status-value="Pending" aria-pressed="false">Pending</button>
+                    <button type="button" data-status-value="Failed" aria-pressed="false">Failed</button>
+                    <button type="button" data-status-value="Completed" aria-pressed="false">Completed</button>
+                    <button type="button" data-status-value="Cancelled" aria-pressed="false">Cancelled</button>
+                </div>
+                <div class="mule-commandbar-end">
+                    <span data-feedback role="status" aria-live="polite"></span>
+                    <button type="button" class="mule-icon-button" data-refresh title="Refresh" aria-label="Refresh"><span aria-hidden="true">&#8635;</span></button>
+                    <button type="button" class="mule-icon-button" data-density title="Toggle density" aria-label="Toggle density"><span aria-hidden="true">&#8645;</span></button>
+                    <button type="button" class="mule-icon-button" data-fit-columns title="Fit columns" aria-label="Fit columns"><span aria-hidden="true">&#8596;</span></button>
+                </div>
+            </div>
+            <div id="mcpActionsGrid" aria-label="Durable actions"></div>
+            <footer class="mule-grid-footer">
+                <span class="mule-live-state"><i></i>Live updates</span>
+                <span data-result-count aria-live="polite">0 matching actions</span>
+            </footer>
+        </section>
+        <aside class="mule-action-inspector" data-inspector aria-label="Action inspector" aria-hidden="true" inert>
+            <header class="mule-inspector-head">
+                <div><span class="mule-eyebrow">Action inspector</span><h2 data-inspector-action>Select an action</h2><small class="mcp-id" data-inspector-id></small></div>
+                <button type="button" class="mule-icon-button" data-inspector-close aria-label="Close inspector">&#10005;</button>
             </header>
-            <div class="mcp-inspector-body">
-                <section class="mcp-inspector-section" aria-labelledby="mcp-properties-title">
-                    <h2 id="mcp-properties-title">Properties</h2>
-                    <dl data-inspector-data></dl>
+            <div class="mule-inspector-content">
+                <div class="mule-inspector-status-row"><span class="mcp-status" data-inspector-status></span><span data-inspector-updated></span></div>
+                <section class="mule-inspector-section" aria-labelledby="mcp-properties-title">
+                    <div class="mule-section-title"><h3 id="mcp-properties-title">Properties</h3></div>
+                    <dl class="mule-metadata-grid" data-inspector-data></dl>
                 </section>
-                <details class="mcp-error" data-inspector-error hidden>
+                <details class="mule-error" data-inspector-error hidden>
                     <summary>Failure details</summary>
                     <pre data-inspector-error-text></pre>
                 </details>
-                <section class="mcp-inspector-section" aria-labelledby="mcp-timeline-title">
-                    <div class="mcp-section-heading"><h2 id="mcp-timeline-title">Timeline</h2><span data-events-count></span></div>
-                    <ol class="mcp-timeline" data-events-list></ol>
+                <section class="mule-inspector-section" aria-labelledby="mcp-timeline-title">
+                    <div class="mule-section-title"><h3 id="mcp-timeline-title">Attempts and lifecycle</h3><span data-events-count></span></div>
+                    <ol class="mule-timeline" data-events-list></ol>
                 </section>
             </div>
-            <footer class="mcp-inspector-actions"><button type="button" data-command="replay"><span aria-hidden="true">&#8635;</span> Replay</button><button type="button" class="danger" data-command="cancel"><span aria-hidden="true">&#10005;</span> Cancel</button></footer>
+            <footer class="mule-inspector-actions"><button type="button" class="z-button z-button-primary" data-command="replay">Replay</button><button type="button" class="z-button z-button-danger" data-command="cancel">Cancel</button></footer>
         </aside>
     </section>
     <dialog class="mcp-command-dialog" data-command-dialog>
