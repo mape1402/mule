@@ -108,7 +108,7 @@
         root.querySelector('[data-inspector-updated]').textContent = formatRelativeDate(row.updatedOnUtc);
         const replayButton = root.querySelector('[data-command="replay"]');
         const cancelButton = root.querySelector('[data-command="cancel"]');
-        replayButton.hidden = row.status !== 'Failed';
+        replayButton.hidden = row.status !== 'Failed' || Boolean(row.replayActionId);
         cancelButton.hidden = row.status !== 'Pending';
         root.querySelector('[data-inspector-actions]').hidden = replayButton.hidden && cancelButton.hidden;
         renderInspectorData(row);
@@ -188,11 +188,12 @@
                 error.hidden = false;
                 return;
             }
-            const label = pendingCommand === 'replay' ? 'Replay scheduled.' : 'Cancellation scheduled.';
+            const commandKind = pendingCommand;
+            const command = await response.json();
             dialog.close();
             pendingCommand = null;
-            showFeedback(label);
-            reload();
+            showFeedback(`${commandKind === 'replay' ? 'Replay' : 'Cancellation'} command queued. Waiting for agent.`);
+            await watchCommand(command.commandId, commandKind);
         } catch {
             const error = root.querySelector('[data-dialog-error]');
             error.textContent = 'The command could not be scheduled.';
@@ -242,7 +243,10 @@
 
     function actionCell(params) {
         if (!params.data) return '';
-        return `<div class="mule-action-cell"><strong>${escapeHtml(params.data.actionKey)}</strong><small>${escapeHtml(params.data.lane || 'default')}</small></div>`;
+        const relationship = params.data.replayOfActionId
+            ? `Replay #${params.data.replaySequence || '?'} · `
+            : params.data.replayActionId ? 'Replayed · ' : '';
+        return `<div class="mule-action-cell"><strong>${escapeHtml(params.data.actionKey)}</strong><small>${escapeHtml(relationship + (params.data.lane || 'default'))}</small></div>`;
     }
 
     function serviceAgentCell(params) {
@@ -289,8 +293,12 @@
 
     function renderInspectorData(row) {
         const fields = [
+            ['Type', row.replayOfActionId ? `Replay #${row.replaySequence || '?'}` : row.replayActionId ? 'Original · replayed' : 'Original', false],
             ['Trace ID', row.traceId, true],
             ['Correlation ID', row.correlationId, true],
+            ...(row.replayOfActionId ? [['Replay of action ID', row.replayOfActionId, true]] : []),
+            ...(row.replayRootActionId ? [['Replay root action ID', row.replayRootActionId, true]] : []),
+            ...(row.replayActionId ? [['Replay action ID', row.replayActionId, true]] : []),
             ['Service', row.serviceId, false],
             ['Agent ID', row.instanceId, true],
             ['Environment', row.environment, false],
@@ -316,6 +324,41 @@
             item.append(term, line);
             return item;
         }));
+    }
+
+    async function watchCommand(commandId, kind) {
+        if (!commandId) {
+            showFeedback('The command was queued without a command ID.', true);
+            return;
+        }
+
+        for (let attempt = 0; attempt < 40; attempt++) {
+            try {
+                const response = await fetch(`${root.dataset.commandStatus}&commandId=${encodeURIComponent(commandId)}`, {
+                    headers: { Accept: 'application/json' }
+                });
+                if (!response.ok) throw new Error('Command status unavailable');
+                const result = await response.json();
+                if (['Completed', 'Rejected', 'Failed', 'Expired'].includes(result.status)) {
+                    const label = kind === 'replay' ? 'Replay' : 'Cancellation';
+                    if (result.status === 'Completed') {
+                        showFeedback(`${label} scheduled.`);
+                    } else {
+                        const reason = result.errorCode || result.message || result.status;
+                        showFeedback(`${label} ${result.status.toLowerCase()}: ${reason}.`, true);
+                    }
+                    reload();
+                    return;
+                }
+            } catch {
+                showFeedback('Unable to read the command result.', true);
+                return;
+            }
+            await new Promise(resolve => window.setTimeout(resolve, 250));
+        }
+
+        showFeedback(`${kind === 'replay' ? 'Replay' : 'Cancellation'} command pending. Waiting for an online agent.`);
+        reload();
     }
 
     async function copyText(value, label) {

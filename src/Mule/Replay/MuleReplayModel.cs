@@ -96,7 +96,7 @@ internal static class MuleReplayModel
             Lane = source.Lane,
             Payload = source.Payload,
             PayloadType = source.PayloadType,
-            Metadata = MergeMetadata(source.Metadata, replay.Metadata),
+            Metadata = MergeMetadata(source.Metadata, replay),
             CorrelationId = source.CorrelationId,
             DeduplicationKey = ReplayDeduplicationPrefix + replay.RequestId,
             Status = DurableActionStatus.Pending,
@@ -105,17 +105,19 @@ internal static class MuleReplayModel
         };
     }
 
-    private static string MergeMetadata(string original, string enrichment)
+    private static string MergeMetadata(string original, MuleReplay replay)
     {
-        if (string.IsNullOrWhiteSpace(enrichment))
-            return original;
-
         var merged = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var item in DeserializeMetadata(original))
             merged[item.Key] = item.Value;
-        foreach (var item in DeserializeMetadata(enrichment))
+        foreach (var item in DeserializeMetadata(replay.Metadata))
             merged[item.Key] = item.Value;
 
-        return merged.Count == 0 ? null : JsonSerializer.Serialize(merged);
+        merged[MuleReplayMetadata.RequestId] = replay.RequestId.ToString();
+        merged[MuleReplayMetadata.SourceActionId] = replay.SourceActionId.ToString();
+        merged[MuleReplayMetadata.RootActionId] = replay.ReplayRootActionId.ToString();
+        merged[MuleReplayMetadata.Sequence] = replay.ReplaySequence.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        return JsonSerializer.Serialize(merged);
     }
 }

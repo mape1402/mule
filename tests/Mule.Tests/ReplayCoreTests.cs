@@ -41,7 +41,10 @@ public sealed class ReplayCoreTests
         var replay = new MuleReplay
         {
             RequestId = request.RequestId,
+            SourceActionId = source.Id,
+            ReplayRootActionId = source.Id,
             ReplayActionId = Ulid.NewUlid(),
+            ReplaySequence = 1,
             Metadata = "{\"replace\":\"new\"}"
         };
 
@@ -60,6 +63,10 @@ public sealed class ReplayCoreTests
         Assert.Equal("critical", action.Lane);
         Assert.Equal("yes", metadata.RootElement.GetProperty("keep").GetString());
         Assert.Equal("new", metadata.RootElement.GetProperty("replace").GetString());
+        Assert.Equal(replay.RequestId.ToString(), metadata.RootElement.GetProperty(MuleReplayMetadata.RequestId).GetString());
+        Assert.Equal(source.Id.ToString(), metadata.RootElement.GetProperty(MuleReplayMetadata.SourceActionId).GetString());
+        Assert.Equal(source.Id.ToString(), metadata.RootElement.GetProperty(MuleReplayMetadata.RootActionId).GetString());
+        Assert.Equal("1", metadata.RootElement.GetProperty(MuleReplayMetadata.Sequence).GetString());
         Assert.StartsWith("mule:replay:", action.DeduplicationKey);
         Assert.Equal(DurableActionStatus.Pending, action.Status);
     }
@@ -68,7 +75,14 @@ public sealed class ReplayCoreTests
     public void ReplayModel_Should_Preserve_Original_Metadata_When_No_Enrichment_Exists()
     {
         var source = new DurableAction { Key = Key, Metadata = "{\"original\":\"value\"}" };
-        var replay = new MuleReplay { RequestId = Ulid.NewUlid(), ReplayActionId = Ulid.NewUlid() };
+        var replay = new MuleReplay
+        {
+            RequestId = Ulid.NewUlid(),
+            SourceActionId = source.Id,
+            ReplayRootActionId = source.Id,
+            ReplayActionId = Ulid.NewUlid(),
+            ReplaySequence = 1
+        };
 
         var action = MuleReplayModel.CreateAction(new MuleReplayClaim
         {
@@ -77,7 +91,9 @@ public sealed class ReplayCoreTests
             LockToken = Ulid.NewUlid()
         }, DateTimeOffset.UtcNow);
 
-        Assert.Equal(source.Metadata, action.Metadata);
+        using var metadata = JsonDocument.Parse(action.Metadata);
+        Assert.Equal("value", metadata.RootElement.GetProperty("original").GetString());
+        Assert.Equal(source.Id.ToString(), metadata.RootElement.GetProperty(MuleReplayMetadata.SourceActionId).GetString());
         Assert.Empty(MuleReplayModel.DeserializeMetadata(null));
         Assert.Empty(MuleReplayModel.DeserializeMetadata("null"));
         Assert.Null(MuleReplayModel.SerializeMetadata(null));
@@ -89,13 +105,17 @@ public sealed class ReplayCoreTests
             Replay = new MuleReplay
             {
                 RequestId = Ulid.NewUlid(),
+                SourceActionId = source.Id,
+                ReplayRootActionId = source.Id,
                 ReplayActionId = Ulid.NewUlid(),
+                ReplaySequence = 1,
                 Metadata = "{}"
             },
             SourceAction = new DurableAction { Key = Key },
             LockToken = Ulid.NewUlid()
         }, DateTimeOffset.UtcNow);
-        Assert.Null(emptyMerge.Metadata);
+        using var emptyMetadata = JsonDocument.Parse(emptyMerge.Metadata);
+        Assert.Equal(source.Id.ToString(), emptyMetadata.RootElement.GetProperty(MuleReplayMetadata.SourceActionId).GetString());
     }
 
     [Fact]

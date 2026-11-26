@@ -14,6 +14,9 @@ public static class ControlPlaneModelBuilderExtensions
         var options = new ControlPlaneEntityFrameworkOptions();
         configure?.Invoke(options);
         var ulid = new ValueConverter<Ulid, string>(value => value.ToString(), value => Ulid.Parse(value));
+        var nullableUlid = new ValueConverter<Ulid?, string>(
+            value => value.HasValue ? value.Value.ToString() : null,
+            value => string.IsNullOrWhiteSpace(value) ? null : Ulid.Parse(value));
         var timestamp = new ValueConverter<DateTimeOffset, long>(
             value => value.ToUnixTimeMilliseconds(),
             value => DateTimeOffset.FromUnixTimeMilliseconds(value));
@@ -52,6 +55,9 @@ public static class ControlPlaneModelBuilderExtensions
             entity.Property(x => x.ActionKey).HasMaxLength(256).IsRequired();
             entity.Property(x => x.Lane).HasMaxLength(128);
             entity.Property(x => x.CorrelationId).HasMaxLength(128);
+            entity.Property(x => x.ReplayOfActionId).HasConversion(nullableUlid).HasMaxLength(26);
+            entity.Property(x => x.ReplayRootActionId).HasConversion(nullableUlid).HasMaxLength(26);
+            entity.Property(x => x.ReplayActionId).HasConversion(nullableUlid).HasMaxLength(26);
             entity.Property(x => x.CreatedOnUtc).HasConversion(timestamp);
             entity.Property(x => x.UpdatedOnUtc).HasConversion(timestamp);
             entity.Property(x => x.NextAttemptOnUtc).HasConversion(nullableTimestamp);
@@ -59,6 +65,9 @@ public static class ControlPlaneModelBuilderExtensions
             entity.HasIndex(x => new { x.ServiceId, x.Environment, x.Status, x.UpdatedOnUtc });
             entity.HasIndex(x => new { x.ServiceId, x.Environment, x.Lane, x.Status });
             entity.HasIndex(x => new { x.ServiceId, x.Environment, x.ActionKey, x.Status });
+            entity.HasIndex(x => x.ReplayOfActionId);
+            entity.HasIndex(x => x.ReplayRootActionId);
+            entity.HasIndex(x => x.ReplayActionId);
             options.ConfigureActions?.Invoke(entity);
         });
 
