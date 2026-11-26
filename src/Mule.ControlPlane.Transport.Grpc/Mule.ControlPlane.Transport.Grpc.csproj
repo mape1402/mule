@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.ControlPlane.Transport.Grpc</PackageId>
+    <Title>Mule Control Plane gRPC Transport</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Persistent duplex gRPC transport for remote Mule Control Plane agents and servers.</Description>
+    <PackageTags>$(PackageTags);control-plane;grpc;transport;streaming</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Grpc.AspNetCore" Version="2.65.0" />
+    <PackageReference Include="Grpc.Net.Client" Version="2.65.0" />
+    <PackageReference Include="Grpc.Tools" Version="2.65.0" PrivateAssets="All" />
+    <ProjectReference Include="..\Mule.ControlPlane.Agent\Mule.ControlPlane.Agent.csproj" />
+    <ProjectReference Include="..\Mule.ControlPlane.Server\Mule.ControlPlane.Server.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Protobuf Include="Protos\control_plane.proto" GrpcServices="Both" />
+  </ItemGroup>
+
+</Project>

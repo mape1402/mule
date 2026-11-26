@@ -1,0 +1,32 @@
+@page
+@using System.Text.Json
+@model Mule.ControlPlane.Web.Areas.MuleControlPlane.Pages.Dashboard.IndexModel
+@{
+    ViewData["Title"] = "Dashboard";
+    var metrics = new[] { ("pending", "Pending"), ("locked", "Executing"), ("completed", "Completed"), ("failed", "Failed"), ("cancelled", "Cancelled"), ("connectedInstances", "Connected") };
+}
+@section Head { <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" /> }
+<main class="mcp-dashboard" data-mcp-dashboard data-source="@Url.Page(null, "Snapshot")">
+    <header class="mcp-commandbar">
+        <div><h1>Durable actions</h1><p>Operational state across registered Mule runtimes.</p></div>
+        <button type="button" class="mcp-icon-button" data-refresh title="Refresh" aria-label="Refresh"><span aria-hidden="true">&#8635;</span></button>
+    </header>
+    <section class="mcp-metrics" aria-live="polite">
+        @foreach (var metric in metrics) {
+            <article class="mcp-metric"><span>@metric.Item2</span><strong data-metric="@metric.Item1">0</strong></article>
+        }
+    </section>
+    <section class="mcp-chart-grid">
+        <div class="mcp-chart"><header><h2>Activity</h2><span>Last 24 hours</span></header><div id="mcpActivityChart" aria-label="Durable action activity"></div></div>
+        <div class="mcp-chart"><header><h2>Current status</h2><span>All projected actions</span></header><div id="mcpStatusChart" aria-label="Current durable action status"></div></div>
+        <div class="mcp-chart"><header><h2>Backlog by lane</h2><span>Pending and executing</span></header><div id="mcpLaneChart" aria-label="Backlog grouped by lane"></div></div>
+        <div class="mcp-chart"><header><h2>Failures by action</h2><span>Terminal failures</span></header><div id="mcpFailureChart" aria-label="Failures grouped by action"></div></div>
+    </section>
+</main>
+@section Scripts {
+    <script>window.MuleControlPlane = { hubPath: @Html.Raw(JsonSerializer.Serialize(Model.LiveHubPath)) };</script>
+    <script src="https://cdn.jsdelivr.net/npm/@@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
+    <script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-live.js" asp-append-version="true"></script>
+    <script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-dashboard.js" asp-append-version="true"></script>
+}

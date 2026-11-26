@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.ControlPlane.Storage.EntityFrameworkCore</PackageId>
+    <Title>Mule Control Plane Entity Framework Core Storage</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Provider-agnostic Entity Framework Core persistence for Mule Control Plane events, projections, agents, commands, and audit data.</Description>
+    <PackageTags>$(PackageTags);control-plane;entity-framework-core;persistence</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="8.0.18" />
+    <ProjectReference Include="..\Mule.ControlPlane.Server\Mule.ControlPlane.Server.csproj" />
+  </ItemGroup>
+
+</Project>

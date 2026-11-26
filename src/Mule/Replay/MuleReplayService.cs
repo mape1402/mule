@@ -2,6 +2,7 @@ namespace Mule.Replay;
 
 using Microsoft.Extensions.Logging;
 using Mule.Diagnostics;
+using Mule.Lifecycle;
 
 internal sealed class MuleReplayService : IMuleReplayService
 {
@@ -10,19 +11,22 @@ internal sealed class MuleReplayService : IMuleReplayService
     private readonly TimeProvider _timeProvider;
     private readonly MuleRuntimeMetrics _metrics;
     private readonly ILogger<MuleReplayService> _logger;
+    private readonly IMuleLifecycleObserver _lifecycle;
 
     public MuleReplayService(
         IMuleReplayStorage storage,
         IMuleReplayCommitNotifier commitNotifier,
         TimeProvider timeProvider,
         MuleRuntimeMetrics metrics,
-        ILogger<MuleReplayService> logger)
+        ILogger<MuleReplayService> logger,
+        IMuleLifecycleObserver lifecycle = null)
     {
         _storage = storage ?? throw new ArgumentNullException(nameof(storage));
         _commitNotifier = commitNotifier ?? throw new ArgumentNullException(nameof(commitNotifier));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _lifecycle = lifecycle ?? new NullMuleLifecycleObserver();
     }
 
     public async ValueTask<MuleReplayResult> ReplayAsync(
@@ -47,6 +51,13 @@ internal sealed class MuleReplayService : IMuleReplayService
 
         try
         {
+            await _lifecycle.OnEventAsync(new MuleLifecycleEvent
+            {
+                Kind = MuleLifecycleEventKind.ReplayRequested,
+                ActionId = actionId,
+                OccurredOnUtc = now,
+                Payload = new { request.RequestId, request.RequestedBy, request.Reason, request.ScheduleOnUtc }
+            }, cancellationToken);
             var result = await _storage.ScheduleAsync(actionId, normalizedRequest, now, cancellationToken);
             LogResult(result, actionId, request);
 
@@ -63,6 +74,20 @@ internal sealed class MuleReplayService : IMuleReplayService
             {
                 _metrics.RecordReplayRejected();
             }
+
+            await _lifecycle.OnEventAsync(new MuleLifecycleEvent
+            {
+                Kind = result.Outcome is MuleReplayOutcome.Scheduled or MuleReplayOutcome.AlreadyScheduled
+                    ? MuleLifecycleEventKind.ReplayAccepted
+                    : MuleLifecycleEventKind.ReplayRejected,
+                ActionId = actionId,
+                ActionKey = result.Replay?.ActionKey ?? default,
+                Lane = result.Replay?.Lane,
+                CorrelationId = result.Replay?.CorrelationId,
+                OccurredOnUtc = _timeProvider.GetUtcNow(),
+                Payload = new { request.RequestId, result.Outcome, result.Replay?.ReplayActionId },
+                Metadata = result.Replay?.Metadata ?? new Dictionary<string, string>()
+            }, cancellationToken);
 
             return result;
         }

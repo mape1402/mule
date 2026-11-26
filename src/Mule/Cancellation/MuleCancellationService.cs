@@ -2,21 +2,25 @@ namespace Mule.Cancellation;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Mule.Lifecycle;
 
 internal sealed class MuleCancellationService : IMuleCancellationService
 {
     private readonly IServiceProvider _services;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<MuleCancellationService> _logger;
+    private readonly IMuleLifecycleObserver _lifecycle;
 
     public MuleCancellationService(
         IServiceProvider services,
         TimeProvider timeProvider,
-        ILogger<MuleCancellationService> logger)
+        ILogger<MuleCancellationService> logger,
+        IMuleLifecycleObserver lifecycle = null)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _lifecycle = lifecycle ?? new NullMuleLifecycleObserver();
     }
 
     public async ValueTask<MuleCancellationResult> CancelAsync(
@@ -32,6 +36,15 @@ internal sealed class MuleCancellationService : IMuleCancellationService
 
         var result = await storage.CancelAsync(actionId, _timeProvider.GetUtcNow(), cancellationToken);
         LogResult(result);
+        if (result.Outcome == MuleCancellationOutcome.Cancelled)
+        {
+            await _lifecycle.OnEventAsync(new MuleLifecycleEvent
+            {
+                Kind = MuleLifecycleEventKind.ActionCancelled,
+                ActionId = actionId,
+                OccurredOnUtc = result.CancelledOnUtc ?? _timeProvider.GetUtcNow()
+            }, cancellationToken);
+        }
         return result;
     }
 

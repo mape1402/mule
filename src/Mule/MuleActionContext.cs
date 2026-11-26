@@ -1,6 +1,6 @@
 namespace Mule;
 
-using System.Text.Json;
+using System.Diagnostics;
 
 public class MuleActionContext
 {
@@ -26,10 +26,12 @@ public class MuleActionContext
 
     public string DeduplicationKey => Action.DeduplicationKey;
 
+    public ActivityContext? TraceContext => MuleTraceContext.Read(Metadata);
+
+    public ActivityTraceId? TraceId => TraceContext?.TraceId;
+
     public IReadOnlyDictionary<string, string> Metadata
-        => string.IsNullOrWhiteSpace(Action.Metadata)
-            ? new Dictionary<string, string>()
-            : JsonSerializer.Deserialize<Dictionary<string, string>>(Action.Metadata) ?? new Dictionary<string, string>();
+        => MuleTraceContext.Deserialize(Action.Metadata);
 
     public void DeferUntil(DateTimeOffset notBeforeUtc, DeferralReason reason)
     {

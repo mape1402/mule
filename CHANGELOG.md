@@ -4,6 +4,22 @@ All notable changes to Mule packages will be documented in this file.
 
 ## [Unreleased]
 
+## [v3.0.0] - 2026-11-14
+
+### Added
+
+- Added the transport-neutral Mule Control Plane contract package with typed service, environment, instance, and contract identifiers; versioned lifecycle envelopes; heartbeats; command leases; dispatch tokens; and extensibility contracts.
+- Added a runtime agent with a durable local journal, batched event delivery, startup recovery, heartbeats, durable command receipts, reconnect handling, and built-in cancel and replay commands.
+- Added an atomic EF Core agent journal that records lifecycle events through a `SaveChangesInterceptor` in the same transaction as durable action state without requiring application `DbContext` modifications.
+- Added local in-process and persistent duplex gRPC transports that share the same ingestion and command model.
+- Added a central server with idempotent event ingestion, action and activity projections, runtime presence, query services, replica-safe command leases, and stale-result rejection.
+- Added provider-agnostic EF Core server storage with host customization hooks for events, actions, agents, commands, and activity entities.
+- Added a Zoorce Control Plane UI with AG Grid catalogs, Apache ECharts dashboards, SignalR invalidation, action history, and authorized cancel and replay operations.
+- Added runtime command authorization, custom command handlers, flexible gRPC credentials and channel construction, and configurable web view/execute policies.
+- Added local, central server, and remote runtime samples covering both supported deployment topologies.
+- Added generated Control Plane architecture artwork and complete public API, topology, security, storage, replica, and operations documentation.
+- Added unit, integration, end-to-end, concurrency, restart, SQLite, gRPC, UI, and coverage enforcement tests with at least 99% aggregate line and branch coverage.
+
 ## [v2.4.0] - 2026-11-19
 
 ### Added

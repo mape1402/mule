@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <AddRazorSupportForMvc>true</AddRazorSupportForMvc>
+    <PackageId>Mule.DurableActions.ControlPlane.Web</PackageId>
+    <Title>Mule Control Plane Web UI</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Zoorce-based operational dashboard for Mule Control Plane with AG Grid catalogs and Apache ECharts visualizations.</Description>
+    <PackageTags>$(PackageTags);control-plane;web-ui;zoorce;ag-grid;echarts</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Zoorce.Web.UI" Version="1.4.0" />
+    <ProjectReference Include="..\Mule.ControlPlane.Server\Mule.ControlPlane.Server.csproj" />
+  </ItemGroup>
+
+</Project>

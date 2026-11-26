@@ -1,5 +1,6 @@
 namespace Mule.Tests;
 
+using System.Diagnostics;
 using System.Text.Json;
 using System.Transactions;
 using System.Reflection;
@@ -10,6 +11,7 @@ using Microsoft.Extensions.Options;
 using Mule.Configuration;
 using Mule.Diagnostics;
 using Mule.Dispatching;
+using Mule.Lifecycle;
 using NSubstitute;
 
 public sealed class CoreCoverageTests
@@ -107,6 +109,7 @@ public sealed class CoreCoverageTests
         Assert.Same(services, context.Services);
         Assert.Empty(new MuleActionContext(new DurableAction(), services).Metadata);
         Assert.Empty(new MuleActionContext(new DurableAction { Metadata = "null" }, services).Metadata);
+        Assert.Empty(new MuleActionContext(new DurableAction { Metadata = "not-json" }, services).Metadata);
         Assert.Throws<ArgumentException>(() => context.DeferUntil(default, DeferralReason.From("invalid-date")));
         Assert.Throws<ArgumentException>(() => context.DeferUntil(DateTimeOffset.UtcNow, default));
         var notBefore = DateTimeOffset.UtcNow.AddMinutes(1);
@@ -129,7 +132,13 @@ public sealed class CoreCoverageTests
     {
         var storage = new RecordingStorage();
         var notifier = new RecordingNotifier();
-        var client = new MuleClient(storage, new JsonMuleSerializer(), notifier);
+        var lifecycle = Substitute.For<IMuleLifecycleObserver>();
+        var client = new MuleClient(storage, new JsonMuleSerializer(), notifier, lifecycle);
+        var traceContext = new ActivityContext(
+            ActivityTraceId.CreateRandom(),
+            ActivitySpanId.CreateRandom(),
+            ActivityTraceFlags.Recorded,
+            "vendor=value");
 
         var ids = await client.EnqueueManyAsync(
         [
@@ -138,6 +147,7 @@ public sealed class CoreCoverageTests
                 options.Lane = " ";
                 options.CorrelationId = "corr";
                 options.DeduplicationKey = "same";
+                options.TraceContext = traceContext;
                 options.Metadata["source"] = "test";
             }),
             MuleIntent.For(Key, new Payload("two"))
@@ -148,8 +158,22 @@ public sealed class CoreCoverageTests
         Assert.Equal(2, storage.Actions.Count);
         Assert.Equal(MuleSettings.DefaultLane, storage.Actions[0].Lane);
         Assert.Contains("\"source\":\"test\"", storage.Actions[0].Metadata);
+        using (var metadata = JsonDocument.Parse(storage.Actions[0].Metadata))
+        {
+            Assert.Contains(traceContext.TraceId.ToHexString(), metadata.RootElement.GetProperty("traceparent").GetString());
+            Assert.Equal("vendor=value", metadata.RootElement.GetProperty("tracestate").GetString());
+        }
+        using (var services = new ServiceCollection().BuildServiceProvider())
+        {
+            var context = new MuleActionContext(storage.Actions[0], services);
+            Assert.Equal(traceContext.TraceId, context.TraceId);
+            Assert.Equal(traceContext.SpanId, context.TraceContext?.SpanId);
+        }
         Assert.Equal(storage.DeduplicatedId, ids.First());
         Assert.Equal(2, notifier.Notifications.Count);
+        await lifecycle.Received().OnEventAsync(
+            Arg.Is<MuleLifecycleEvent>(item => item.Metadata.ContainsKey("traceparent")),
+            Arg.Any<CancellationToken>());
 
         await Assert.ThrowsAsync<ArgumentNullException>(async () => await client.EnqueueManyAsync(null));
         await Assert.ThrowsAsync<ArgumentException>(async () => await client.EnqueueManyAsync([null]));
@@ -164,6 +188,19 @@ public sealed class CoreCoverageTests
         Assert.Throws<ArgumentNullException>(() => new MuleClient(null, new JsonMuleSerializer(), notifier));
         Assert.Throws<ArgumentNullException>(() => new MuleClient(storage, null, notifier));
         Assert.Throws<ArgumentNullException>(() => new MuleClient(storage, new JsonMuleSerializer(), null));
+    }
+
+    [Fact]
+    public async Task MuleClient_Should_Capture_Current_Activity_When_No_Trace_Context_Is_Configured()
+    {
+        var storage = new RecordingStorage { ReturnDeduplicatedId = false };
+        var client = new MuleClient(storage, new JsonMuleSerializer(), new RecordingNotifier());
+        using var activity = new Activity("enqueue").SetIdFormat(ActivityIdFormat.W3C).Start();
+
+        await client.EnqueueAsync(Key, new Payload("traced"));
+
+        using var metadata = JsonDocument.Parse(Assert.Single(storage.Actions).Metadata);
+        Assert.Contains(activity.TraceId.ToHexString(), metadata.RootElement.GetProperty("traceparent").GetString());
     }
 
     [Fact]
