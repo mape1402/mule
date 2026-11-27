@@ -25,6 +25,12 @@
                     <button type="button" data-status-value="Cancelled" aria-pressed="false">Cancelled</button>
                 </div>
                 <div class="mule-commandbar-end">
+                    <div class="mule-time-range" data-time-range role="group" aria-label="Actions time range">
+                        @foreach (var days in new[] { 1, 7, 30, 90, 120 })
+                        {
+                            <button type="button" data-days="@days" aria-pressed="@(days == 7 ? "true" : "false")">@days.ToString()d</button>
+                        }
+                    </div>
                     <span data-feedback role="status" aria-live="polite"></span>
                     <button type="button" class="mule-icon-button" data-refresh title="Refresh" aria-label="Refresh"><span aria-hidden="true">&#8635;</span></button>
                     <button type="button" class="mule-icon-button" data-density title="Toggle density" aria-label="Toggle density"><span aria-hidden="true">&#8645;</span></button>

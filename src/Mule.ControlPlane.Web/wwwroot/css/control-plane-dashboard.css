@@ -33,6 +33,12 @@ body:has(.mule-dashboard-reference) {
     justify-content: space-between;
 }
 
+.mule-dashboard-toolbar-end {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
 .mule-dashboard-signal {
     display: flex;
     min-width: 0;
@@ -123,7 +129,7 @@ body:has(.mule-dashboard-reference) {
     column-gap: 5px;
 }
 
-.mule-dashboard-metric div > span {
+.mule-dashboard-metric-label {
     overflow: hidden;
     color: var(--mule-muted);
     font-size: 9px;
@@ -148,6 +154,27 @@ body:has(.mule-dashboard-reference) {
     white-space: nowrap;
 }
 
+.mule-dashboard-metric-skeleton {
+    display: none;
+    width: clamp(28px, 55%, 64px);
+    grid-row: 1 / span 2;
+    grid-column: 2;
+}
+
+.mule-dashboard-metric-skeleton > .z-skeleton {
+    display: block;
+    width: 100%;
+    height: 20px;
+}
+
+.mule-dashboard-reference.is-loading .mule-dashboard-metric strong {
+    visibility: hidden;
+}
+
+.mule-dashboard-reference.is-loading .mule-dashboard-metric-skeleton {
+    display: block;
+}
+
 .metric-locked { --metric-tone: var(--z-info, #2474c6); }
 .metric-completed,
 .metric-connectedInstances { --metric-tone: var(--z-success, #087a57); }
@@ -167,6 +194,7 @@ body:has(.mule-dashboard-reference) {
 }
 
 .mule-dashboard-panel {
+    position: relative;
     display: grid;
     min-width: 0;
     min-height: 0;
@@ -214,6 +242,37 @@ body:has(.mule-dashboard-reference) {
     width: 100%;
     height: 100%;
     min-height: 0;
+}
+
+.mule-dashboard-chart-skeleton {
+    position: absolute;
+    z-index: 2;
+    inset: 50px 14px 14px;
+    display: none;
+    width: auto !important;
+    height: auto !important;
+    align-content: space-around;
+    padding: 12px 14px;
+    background: var(--mule-surface);
+    pointer-events: none;
+}
+
+.mule-dashboard-chart-skeleton > .z-skeleton {
+    display: block;
+    height: 10px;
+}
+
+.mule-dashboard-chart-skeleton > .z-skeleton:nth-child(1) { width: 88%; }
+.mule-dashboard-chart-skeleton > .z-skeleton:nth-child(2) { width: 70%; }
+.mule-dashboard-chart-skeleton > .z-skeleton:nth-child(3) { width: 94%; }
+.mule-dashboard-chart-skeleton > .z-skeleton:nth-child(4) { width: 58%; }
+
+.mule-dashboard-reference.is-loading .mule-dashboard-chart-skeleton {
+    display: grid;
+}
+
+.mule-dashboard-reference.is-loading .mule-dashboard-panel > [id] {
+    visibility: hidden;
 }
 
 .panel-activity { grid-area: activity; }

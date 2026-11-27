@@ -4,13 +4,21 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
 
-public sealed class IndexModel(IControlPlaneQueryService queries, IOptions<MuleControlPlaneWebOptions> options) : PageModel
+public sealed class IndexModel(
+    IControlPlaneQueryService queries,
+    IOptions<MuleControlPlaneWebOptions> options,
+    TimeProvider timeProvider) : PageModel
 {
     public string LiveHubPath => $"/{options.Value.RoutePrefix.Trim('/')}/live";
     public void OnGet() { }
-    public async Task<IActionResult> OnGetListAsync(CancellationToken cancellationToken = default)
+    public async Task<IActionResult> OnGetListAsync(
+        int days = ControlPlaneTimeRange.DefaultDays,
+        CancellationToken cancellationToken = default)
     {
-        var items = await queries.GetCommandsAsync(cancellationToken: cancellationToken);
+        var items = await queries.GetCommandsAsync(
+            take: 100,
+            sinceUtc: ControlPlaneTimeRange.GetSinceUtc(days, timeProvider),
+            cancellationToken: cancellationToken);
         return new JsonResult(new
         {
             Items = items.Select(item => new

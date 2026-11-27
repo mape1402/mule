@@ -345,6 +345,65 @@ public sealed class ControlPlaneStoreEdgeTests
     }
 
     [Fact]
+    public async Task TimeRangesFilterEveryOperationalReadModelAndAggregateDashboardActivity()
+    {
+        await using var provider = CreateProvider();
+        var identity = Identity();
+        var staleIdentity = identity with { InstanceId = InstanceId.From("billing-stale") };
+        var now = DateTimeOffset.UtcNow;
+        var since = now.AddDays(-7);
+        var staleActionId = Ulid.NewUlid();
+        var completedActionId = Ulid.NewUlid();
+        var pendingActionId = Ulid.NewUlid();
+
+        await IngestAsync(provider,
+            Event(identity, staleActionId, 1, ControlPlaneEventKind.ActionCreated, now.AddDays(-10)),
+            Event(identity, completedActionId, 2, ControlPlaneEventKind.ActionCreated, now.AddHours(-6)),
+            Event(identity, completedActionId, 3, ControlPlaneEventKind.ActionCompleted, now.AddHours(-5)),
+            Event(identity, pendingActionId, 4, ControlPlaneEventKind.ActionCreated, now.AddHours(-4)));
+
+        var staleCommand = Command(identity, now.AddDays(-10));
+        var recentCommand = Command(identity, now.AddHours(-1));
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var ingestion = scope.ServiceProvider.GetRequiredService<IControlPlaneIngestion>();
+            await ingestion.RecordHeartbeatAsync(new ControlPlaneHeartbeat
+            {
+                Agent = staleIdentity,
+                SentOnUtc = now.AddDays(-10)
+            });
+            var commands = scope.ServiceProvider.GetRequiredService<IControlPlaneCommandService>();
+            await commands.ScheduleAsync(staleCommand);
+            await commands.ScheduleAsync(recentCommand);
+        }
+
+        await using var queryScope = provider.CreateAsyncScope();
+        var queries = queryScope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>();
+        var actions = await queries.GetActionsAsync(new ControlPlaneActionQuery { SinceUtc = since });
+        var dashboard = await queries.GetDashboardAsync(identity.ServiceId, identity.Environment, since);
+        var agents = await queries.GetAgentsAsync(serviceId: null, environment: null, sinceUtc: since);
+        var commandsInRange = await queries.GetCommandsAsync(500, since);
+
+        Assert.Equal(2, actions.TotalCount);
+        Assert.Equal(1, dashboard.Pending);
+        Assert.Equal(1, dashboard.Completed);
+        Assert.Equal(2, dashboard.Activity.Sum(point => point.Created));
+        Assert.Equal(1, dashboard.Activity.Sum(point => point.Completed));
+        Assert.InRange(dashboard.Activity.Count, 28, 30);
+        Assert.Contains(dashboard.Activity, point => point.Created == 0 && point.Completed == 0);
+
+        var oneDayDashboard = await queries.GetDashboardAsync(identity.ServiceId, identity.Environment, now.AddDays(-1));
+        var thirtyDayDashboard = await queries.GetDashboardAsync(identity.ServiceId, identity.Environment, now.AddDays(-30));
+        var emptyDashboard = await queries.GetDashboardAsync(ServiceId.From("missing"), identity.Environment, now.AddDays(-1));
+        Assert.InRange(oneDayDashboard.Activity.Count, 24, 26);
+        Assert.InRange(thirtyDayDashboard.Activity.Count, 30, 32);
+        Assert.Empty(emptyDashboard.Activity);
+        Assert.DoesNotContain(agents, item => item.InstanceId == staleIdentity.InstanceId);
+        Assert.Contains(agents, item => item.InstanceId == identity.InstanceId);
+        Assert.Equal(recentCommand.CommandId, Assert.Single(commandsInRange).CommandId);
+    }
+
+    [Fact]
     public async Task ServerServicesValidateInvalidInputsAndEmptyBatches()
     {
         await using var provider = CreateProvider();
