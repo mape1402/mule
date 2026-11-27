@@ -289,8 +289,10 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         CancellationToken cancellationToken = default)
         => UpdateOccurrenceAsync(occurrenceId, value =>
         {
+            if (!IsActive(value.Status)) return false;
             value.ActionId = actionId;
             value.Status = MuleTaskOccurrenceStatus.Running;
+            return true;
         }, now, null, cancellationToken);
 
     public ValueTask MarkOccurrenceRetryingAsync(
@@ -301,19 +303,28 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         CancellationToken cancellationToken = default)
         => UpdateOccurrenceAsync(occurrenceId, value =>
         {
+            if (!IsActive(value.Status)) return false;
             value.ActionId = actionId;
             value.Status = MuleTaskOccurrenceStatus.Enqueued;
             value.LastError = error;
+            return true;
         }, now, null, cancellationToken);
 
     public ValueTask MarkOccurrenceCompletedAsync(Ulid occurrenceId, DateTimeOffset now, CancellationToken cancellationToken = default)
-        => UpdateOccurrenceAsync(occurrenceId, value => value.Status = MuleTaskOccurrenceStatus.Completed, now, now, cancellationToken);
+        => UpdateOccurrenceAsync(occurrenceId, value =>
+        {
+            if (!IsActive(value.Status)) return false;
+            value.Status = MuleTaskOccurrenceStatus.Completed;
+            return true;
+        }, now, now, cancellationToken);
 
     public ValueTask MarkOccurrenceFailedAsync(Ulid occurrenceId, string error, DateTimeOffset now, CancellationToken cancellationToken = default)
         => UpdateOccurrenceAsync(occurrenceId, value =>
         {
+            if (!IsActive(value.Status)) return false;
             value.Status = MuleTaskOccurrenceStatus.Failed;
             value.LastError = error;
+            return true;
         }, now, now, cancellationToken);
 
     public ValueTask<bool> HasActiveOccurrenceAsync(Ulid scheduleId, CancellationToken cancellationToken = default)
@@ -345,7 +356,7 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
 
     private ValueTask UpdateOccurrenceAsync(
         Ulid occurrenceId,
-        Action<MuleTaskOccurrence> update,
+        Func<MuleTaskOccurrence, bool> update,
         DateTimeOffset now,
         DateTimeOffset? completedOnUtc,
         CancellationToken cancellationToken)
@@ -354,7 +365,7 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         lock (_gate)
         {
             if (!_occurrences.TryGetValue(occurrenceId, out var occurrence)) return ValueTask.CompletedTask;
-            update(occurrence);
+            if (!update(occurrence)) return ValueTask.CompletedTask;
             occurrence.CompletedOnUtc = completedOnUtc;
             occurrence.UpdatedOnUtc = now;
             occurrence.ConcurrencyToken = Ulid.NewUlid();

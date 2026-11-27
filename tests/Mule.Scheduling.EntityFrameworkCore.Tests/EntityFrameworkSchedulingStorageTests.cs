@@ -2,6 +2,7 @@ namespace Mule.Scheduling.EntityFrameworkCore.Tests;
 
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Mule.Configuration;
 using Mule.Scheduling;
@@ -9,14 +10,18 @@ using Mule.Scheduling;
 public sealed class EntityFrameworkSchedulingStorageTests : IAsyncLifetime
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 27, 18, 0, 0, TimeSpan.Zero);
-    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+    private const string ConnectionString = "Data Source=MuleSchedulingStorageTests;Mode=Memory;Cache=Shared";
+    private readonly SqliteConnection _connection = new(ConnectionString);
+    private readonly CompletionRaceInterceptor _completionRace = new();
     private ServiceProvider _provider;
 
     public async Task InitializeAsync()
     {
         await _connection.OpenAsync();
         var services = new ServiceCollection();
-        services.AddDbContext<TestDbContext>(options => options.UseSqlite(_connection));
+        services.AddDbContext<TestDbContext>(options => options
+            .UseSqlite(ConnectionString)
+            .AddInterceptors(_completionRace));
         services.AddMule(mule => mule
             .UseEntityFrameworkCore<TestDbContext>()
             .UseScheduling(scheduling => scheduling
@@ -127,6 +132,61 @@ public sealed class EntityFrameworkSchedulingStorageTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CompletionRetriesWhenTheEnqueueLinkChangesConcurrencyToken()
+    {
+        Ulid occurrenceId;
+        Ulid claimToken;
+        var actionId = Ulid.NewUlid();
+        await using (var setup = _provider.CreateAsyncScope())
+        {
+            var storage = setup.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+            occurrenceId = (await storage.AddOccurrenceAsync(CreateOccurrence("completion-race"))).Id;
+            var claimed = Assert.Single(await storage.ClaimPendingOccurrencesAsync(
+                Now, "replica", 1, TimeSpan.FromMinutes(1)));
+            claimToken = claimed.ClaimToken!.Value;
+            await storage.MarkOccurrenceRunningAsync(occurrenceId, actionId, Now);
+        }
+
+        await using var completionScope = _provider.CreateAsyncScope();
+        await using var enqueueScope = _provider.CreateAsyncScope();
+        var completion = completionScope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        var enqueue = enqueueScope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        _completionRace.Arm();
+
+        var completionTask = completion.MarkOccurrenceCompletedAsync(occurrenceId, Now.AddSeconds(1)).AsTask();
+        await _completionRace.WaitUntilSavingAsync();
+        Assert.True(await enqueue.MarkOccurrenceEnqueuedAsync(
+            occurrenceId, claimToken, actionId, Now.AddSeconds(1)));
+        _completionRace.Release();
+        await completionTask;
+
+        await using var verification = _provider.CreateAsyncScope();
+        var stored = await verification.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>()
+            .FindOccurrenceAsync(occurrenceId);
+        Assert.Equal(MuleTaskOccurrenceStatus.Completed, stored!.Status);
+        Assert.Equal(actionId, stored.ActionId);
+    }
+
+    [Fact]
+    public async Task TerminalOccurrenceCannotRegressToAnActiveState()
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var storage = scope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        var occurrence = await storage.AddOccurrenceAsync(CreateOccurrence("terminal"));
+        var actionId = Ulid.NewUlid();
+        await storage.MarkOccurrenceCompletedAsync(occurrence.Id, Now);
+
+        await storage.MarkOccurrenceRunningAsync(occurrence.Id, actionId, Now.AddMinutes(1));
+        await storage.MarkOccurrenceRetryingAsync(occurrence.Id, actionId, "late retry", Now.AddMinutes(1));
+        await storage.MarkOccurrenceFailedAsync(occurrence.Id, "late failure", Now.AddMinutes(1));
+
+        var stored = await storage.FindOccurrenceAsync(occurrence.Id);
+        Assert.Equal(MuleTaskOccurrenceStatus.Completed, stored!.Status);
+        Assert.Equal(Now, stored.CompletedOnUtc);
+        Assert.Null(stored.LastError);
+    }
+
+    [Fact]
     public async Task CleanupDeletesOnlyOldTerminalOccurrencesInBatches()
     {
         await using var scope = _provider.CreateAsyncScope();
@@ -179,4 +239,41 @@ public sealed class EntityFrameworkSchedulingStorageTests : IAsyncLifetime
     }
 
     private sealed class TestDbContext(DbContextOptions<TestDbContext> options) : DbContext(options);
+
+    private sealed class CompletionRaceInterceptor : SaveChangesInterceptor
+    {
+        private TaskCompletionSource _entered = NewSignal();
+        private TaskCompletionSource _release = NewSignal();
+        private int _armed;
+
+        public void Arm()
+        {
+            _entered = NewSignal();
+            _release = NewSignal();
+            Volatile.Write(ref _armed, 1);
+        }
+
+        public Task WaitUntilSavingAsync() => _entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        public void Release() => _release.TrySetResult();
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            var isCompletion = eventData.Context?.ChangeTracker.Entries<MuleTaskOccurrence>()
+                .Any(entry => entry.State == EntityState.Modified
+                    && entry.Entity.Status == MuleTaskOccurrenceStatus.Completed) == true;
+            if (!isCompletion || Interlocked.Exchange(ref _armed, 0) == 0)
+                return result;
+
+            _entered.TrySetResult();
+            await _release.Task.WaitAsync(cancellationToken);
+            return result;
+        }
+
+        private static TaskCompletionSource NewSignal()
+            => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
 }

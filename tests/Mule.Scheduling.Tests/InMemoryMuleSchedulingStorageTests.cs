@@ -116,6 +116,24 @@ public sealed class InMemoryMuleSchedulingStorageTests
     }
 
     [Fact]
+    public async Task TerminalOccurrenceCannotRegressToAnActiveState()
+    {
+        var storage = new InMemoryMuleSchedulingStorage();
+        var occurrence = await storage.AddOccurrenceAsync(CreateOccurrence("terminal"));
+        var actionId = Ulid.NewUlid();
+        await storage.MarkOccurrenceCompletedAsync(occurrence.Id, Now);
+
+        await storage.MarkOccurrenceRunningAsync(occurrence.Id, actionId, Now.AddMinutes(1));
+        await storage.MarkOccurrenceRetryingAsync(occurrence.Id, actionId, "late retry", Now.AddMinutes(1));
+        await storage.MarkOccurrenceFailedAsync(occurrence.Id, "late failure", Now.AddMinutes(1));
+
+        var stored = await storage.FindOccurrenceAsync(occurrence.Id);
+        Assert.Equal(MuleTaskOccurrenceStatus.Completed, stored.Status);
+        Assert.Equal(Now, stored.CompletedOnUtc);
+        Assert.Null(stored.LastError);
+    }
+
+    [Fact]
     public async Task NamesAreIdempotentButCannotChangeTaskIdentity()
     {
         var storage = new InMemoryMuleSchedulingStorage();

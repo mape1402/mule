@@ -275,6 +275,7 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
         CancellationToken cancellationToken = default)
         => await UpdateOccurrenceAsync(occurrenceId, null, occurrence =>
         {
+            if (IsTerminal(occurrence.Status)) return;
             occurrence.ActionId = actionId;
             occurrence.Status = MuleTaskOccurrenceStatus.Running;
         }, now, cancellationToken);
@@ -287,6 +288,7 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
         CancellationToken cancellationToken = default)
         => await UpdateOccurrenceAsync(occurrenceId, null, occurrence =>
         {
+            if (IsTerminal(occurrence.Status)) return;
             occurrence.ActionId = actionId;
             occurrence.Status = MuleTaskOccurrenceStatus.Enqueued;
             occurrence.LastError = error;
@@ -295,6 +297,7 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
     public async ValueTask MarkOccurrenceCompletedAsync(Ulid occurrenceId, DateTimeOffset now, CancellationToken cancellationToken = default)
         => await UpdateOccurrenceAsync(occurrenceId, null, occurrence =>
         {
+            if (IsTerminal(occurrence.Status)) return;
             occurrence.Status = MuleTaskOccurrenceStatus.Completed;
             occurrence.CompletedOnUtc = now;
         }, now, cancellationToken);
@@ -302,6 +305,7 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
     public async ValueTask MarkOccurrenceFailedAsync(Ulid occurrenceId, string error, DateTimeOffset now, CancellationToken cancellationToken = default)
         => await UpdateOccurrenceAsync(occurrenceId, null, occurrence =>
         {
+            if (IsTerminal(occurrence.Status)) return;
             occurrence.Status = MuleTaskOccurrenceStatus.Failed;
             occurrence.LastError = error;
             occurrence.CompletedOnUtc = now;
@@ -345,13 +349,18 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        _dbContext.ChangeTracker.Clear();
-        var occurrence = await Occurrences.SingleOrDefaultAsync(x => x.Id == occurrenceId, cancellationToken);
-        if (occurrence == null || claimToken != null && occurrence.ClaimToken != claimToken) return false;
-        update(occurrence);
-        occurrence.UpdatedOnUtc = now;
-        occurrence.ConcurrencyToken = Ulid.NewUlid();
-        return await TrySaveAsync(cancellationToken);
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            _dbContext.ChangeTracker.Clear();
+            var occurrence = await Occurrences.SingleOrDefaultAsync(x => x.Id == occurrenceId, cancellationToken);
+            if (occurrence == null || claimToken != null && occurrence.ClaimToken != claimToken) return false;
+            update(occurrence);
+            occurrence.UpdatedOnUtc = now;
+            occurrence.ConcurrencyToken = Ulid.NewUlid();
+            if (await TrySaveAsync(cancellationToken)) return true;
+            if (claimToken != null) return false;
+        }
+        return false;
     }
 
     private async Task<bool> TrySaveAsync(CancellationToken cancellationToken)
@@ -373,6 +382,11 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
         if (requested.TaskKey != existing.TaskKey)
             throw new InvalidOperationException($"Occurrence '{requested.Name}' is already assigned to task '{existing.TaskKey}'.");
     }
+
+    private static bool IsTerminal(MuleTaskOccurrenceStatus status)
+        => status is MuleTaskOccurrenceStatus.Completed
+            or MuleTaskOccurrenceStatus.Failed
+            or MuleTaskOccurrenceStatus.Skipped;
 
     private static void CopyDefinition(MuleSchedule source, MuleSchedule target)
     {
