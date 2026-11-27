@@ -284,6 +284,7 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
                 || (x.InstanceId != null && x.InstanceId.Contains(search))
                 || x.ActionKey.Contains(search)
                 || (x.CorrelationId != null && x.CorrelationId.Contains(search))
+                || (x.LastError != null && x.LastError.Contains(search))
                 || metadataMatches.Contains(x.ActionId)
                 || (hasActionId && (x.ActionId == actionId
                     || x.ReplayOfActionId == actionId

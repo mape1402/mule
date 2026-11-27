@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <AddRazorSupportForMvc>true</AddRazorSupportForMvc>
+    <PackageId>Mule.DurableActions.Recovery.ControlPlane.Web</PackageId>
+    <Title>Mule Recovery Workbench Web UI</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Interactive failure analysis and bulk replay UI for Mule Control Plane.</Description>
+    <PackageTags>$(PackageTags);recovery;replay;control-plane;web-ui;zoorce;ag-grid;echarts</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Zoorce.Web.UI" Version="1.4.0" />
+    <ProjectReference Include="..\Mule.Recovery.ControlPlane\Mule.Recovery.ControlPlane.csproj" />
+    <ProjectReference Include="..\Mule.ControlPlane.Web\Mule.ControlPlane.Web.csproj" />
+  </ItemGroup>
+</Project>

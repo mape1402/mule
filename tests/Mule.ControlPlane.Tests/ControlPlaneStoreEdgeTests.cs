@@ -48,6 +48,7 @@ public sealed class ControlPlaneStoreEdgeTests
         var cancelled = await queries.GetActionAsync(cancelledId);
         var replay = await queries.GetActionAsync(replayId);
         var dashboard = await queries.GetDashboardAsync(identity.ServiceId, identity.Environment);
+        var byFailure = await queries.GetActionsAsync(new ControlPlaneActionQuery(Search: "terminal"));
 
         Assert.Equal(DurableActionStatus.Completed, retry.Status);
         Assert.Equal(1, retry.Attempts);
@@ -63,6 +64,7 @@ public sealed class ControlPlaneStoreEdgeTests
         Assert.Equal(3, dashboard.Activity.Sum(point => point.Created));
         Assert.Equal(2, dashboard.Activity.Sum(point => point.Completed));
         Assert.Equal(2, dashboard.Activity.Sum(point => point.Failed));
+        Assert.Equal(failedId, Assert.Single(byFailure.Items).ActionId);
     }
 
     [Fact]
