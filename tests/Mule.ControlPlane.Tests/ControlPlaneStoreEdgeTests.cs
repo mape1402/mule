@@ -177,6 +177,30 @@ public sealed class ControlPlaneStoreEdgeTests
     }
 
     [Fact]
+    public async Task ReplayProjectionToleratesMissingLineageAndUnknownRelatedAction()
+    {
+        await using var provider = CreateProvider();
+        var identity = Identity();
+        var sourceId = Ulid.NewUlid();
+        var unknownReplayId = Ulid.NewUlid();
+        var now = DateTimeOffset.UtcNow;
+
+        await IngestAsync(provider,
+            Event(identity, sourceId, 1, ControlPlaneEventKind.ActionCreated, now),
+            Event(identity, sourceId, 2, ControlPlaneEventKind.ReplayAccepted, now.AddSeconds(1),
+                JsonSerializer.SerializeToUtf8Bytes(new { ReplayActionId = unknownReplayId })),
+            Event(identity, sourceId, 3, ControlPlaneEventKind.ReplayAccepted, now.AddSeconds(2),
+                "{}"u8.ToArray()));
+
+        await using var scope = provider.CreateAsyncScope();
+        var source = await scope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>()
+            .GetActionAsync(sourceId);
+
+        Assert.Equal(unknownReplayId, source.ReplayActionId);
+        Assert.Equal(sourceId, source.ReplayRootActionId);
+    }
+
+    [Fact]
     public async Task CommandSummariesProjectRelatedActionTelemetryFromTheirPayload()
     {
         await using var provider = CreateProvider();

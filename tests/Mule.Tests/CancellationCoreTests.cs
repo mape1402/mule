@@ -3,6 +3,7 @@ namespace Mule.Tests;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Mule.Cancellation;
+using Mule.Dispatching;
 using Mule.Lifecycle;
 using NSubstitute;
 
@@ -76,6 +77,28 @@ public sealed class CancellationCoreTests
         await lifecycle.Received(1).OnEventAsync(
             Arg.Is<MuleLifecycleEvent>(value => value.ActionId == id && value.OccurredOnUtc == now),
             Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CancelAsync_Should_Signal_Scheduled_Cleanup()
+    {
+        var id = Ulid.NewUlid();
+        var now = DateTimeOffset.UtcNow;
+        var storage = Substitute.For<IMuleCancellationStorage>();
+        storage.CancelAsync(id, now, Arg.Any<CancellationToken>())
+            .Returns(new MuleCancellationResult(id, MuleCancellationOutcome.Cancelled, now));
+        using var services = new ServiceCollection().AddSingleton(storage).BuildServiceProvider();
+        var signal = new MuleSchedulerSignal();
+        var service = new MuleCancellationService(
+            services,
+            new FixedTimeProvider(now),
+            NullLogger<MuleCancellationService>.Instance,
+            schedulerSignal: signal);
+
+        await service.CancelAsync(id);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        await signal.WaitForCleanupAsync(timeout.Token);
     }
 
     [Fact]

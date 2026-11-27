@@ -77,6 +77,30 @@ public sealed class InMemoryCleanupPolicyTests
             storage.CleanAsync(new MuleCleanupRequest("lane-a", DurableActionStatus.Completed, now, 1), new CancellationToken(true)));
     }
 
+    [Fact]
+    public void Cleanup_Should_Use_Legacy_Timestamps_And_Ignore_Nonterminal_Actions()
+    {
+        var store = new InMemoryMuleStore();
+        var now = DateTimeOffset.UtcNow;
+        var completed = Action("legacy-completed", "lane-a", DurableActionStatus.Completed, now.AddDays(-2));
+        completed.TerminalOnUtc = null;
+        var cancelled = Action("legacy-cancelled", "lane-a", DurableActionStatus.Cancelled, now.AddDays(-2));
+        cancelled.TerminalOnUtc = null;
+        var failedWithoutDate = Action("legacy-failed", "lane-a", DurableActionStatus.Failed, now.AddDays(-2));
+        failedWithoutDate.TerminalOnUtc = null;
+        var pending = Action("pending", "lane-a", DurableActionStatus.Pending, now.AddDays(-2));
+        pending.TerminalOnUtc = null;
+        foreach (var action in new[] { completed, cancelled, failedWithoutDate, pending })
+            Assert.True(store.Add(action));
+
+        var partitions = store.ReadCleanupPartitions();
+
+        Assert.Equal(2, partitions.Count);
+        Assert.Equal(1, store.Clean(new MuleCleanupRequest("lane-a", DurableActionStatus.Completed, now, 10)));
+        Assert.Equal(1, store.Clean(new MuleCleanupRequest("lane-a", DurableActionStatus.Cancelled, now, 10)));
+        Assert.Equal(0, store.Clean(new MuleCleanupRequest("lane-a", DurableActionStatus.Pending, now, 10)));
+    }
+
     private static DurableAction Action(
         string payload,
         string lane,
