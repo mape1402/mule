@@ -1,0 +1,610 @@
+.mule-scheduling-dashboard,
+.mule-scheduling-grid {
+    --mule-scheduling-primary: var(--z-primary, #7c3aed);
+    --mule-scheduling-border: var(--z-border, #ded8e8);
+    --mule-scheduling-surface: var(--z-surface, #fff);
+    --mule-scheduling-canvas: var(--z-canvas, #faf9fb);
+    --mule-scheduling-text: var(--z-text, #211a2b);
+    --mule-scheduling-muted: var(--z-muted, #665d72);
+    box-sizing: border-box;
+    min-width: 0;
+    color: var(--mule-scheduling-text);
+}
+
+.mule-scheduling-dashboard *,
+.mule-scheduling-grid * {
+    box-sizing: border-box;
+}
+
+.mule-scheduling-dashboard {
+    display: grid;
+    min-height: calc(100dvh - var(--z-topbar-height, 52px));
+    align-content: start;
+    gap: 16px;
+    padding: 18px;
+}
+
+.mule-scheduling-heading,
+.mule-scheduling-grid-toolbar,
+.mule-scheduling-grid-tools,
+.mule-scheduling-tools,
+.mule-scheduling-panel > header {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.mule-scheduling-heading h1 {
+    margin: 2px 0 0;
+    font-size: 20px;
+    font-weight: 680;
+    letter-spacing: 0;
+}
+
+.mule-scheduling-heading p,
+.mule-scheduling-panel p {
+    margin: 4px 0 0;
+    color: var(--mule-scheduling-muted);
+    font-size: 11px;
+}
+
+.mule-scheduling-kicker {
+    color: var(--mule-scheduling-primary);
+    font-size: 9px;
+    font-weight: 750;
+    text-transform: uppercase;
+}
+
+.mule-scheduling-icon {
+    display: inline-grid;
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
+    padding: 0;
+    place-items: center;
+    border: 1px solid var(--mule-scheduling-border);
+    border-radius: 6px;
+    background: var(--mule-scheduling-surface);
+    color: var(--mule-scheduling-muted);
+    cursor: pointer;
+}
+
+.mule-scheduling-icon:hover,
+.mule-scheduling-icon:focus-visible {
+    border-color: var(--mule-scheduling-primary);
+    color: var(--mule-scheduling-primary);
+}
+
+.mule-scheduling-metrics {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    border: 1px solid var(--mule-scheduling-border);
+    border-radius: 8px;
+    background: var(--mule-scheduling-surface);
+}
+
+.mule-scheduling-metric {
+    position: relative;
+    display: grid;
+    min-width: 0;
+    grid-template-columns: 30px minmax(0, 1fr);
+    align-items: center;
+    gap: 9px;
+    padding: 13px;
+}
+
+.mule-scheduling-metric:not(:last-child) {
+    border-right: 1px solid var(--mule-scheduling-border);
+}
+
+.mule-scheduling-metric > i {
+    display: grid;
+    width: 30px;
+    height: 30px;
+    place-items: center;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--mule-scheduling-primary) 10%, transparent);
+    color: var(--mule-scheduling-primary);
+    font-size: 14px;
+}
+
+.mule-scheduling-metric div {
+    display: grid;
+    min-width: 0;
+}
+
+.mule-scheduling-metric span {
+    overflow: hidden;
+    color: var(--mule-scheduling-muted);
+    font-size: 9px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mule-scheduling-metric strong {
+    font-size: 20px;
+    font-weight: 680;
+    line-height: 1.15;
+}
+
+.mule-scheduling-skeleton {
+    position: absolute;
+    right: 13px;
+    bottom: 13px;
+    left: 52px;
+    display: none;
+    height: 22px;
+    border-radius: 4px;
+    background: linear-gradient(90deg, var(--z-subtle, #f0edf4) 25%, var(--z-elevated, #fff) 50%, var(--z-subtle, #f0edf4) 75%);
+    background-size: 200% 100%;
+    animation: mule-scheduling-shimmer 1.2s infinite;
+}
+
+.mule-scheduling-dashboard.is-loading .mule-scheduling-metric strong {
+    visibility: hidden;
+}
+
+.mule-scheduling-dashboard.is-loading .mule-scheduling-skeleton {
+    display: block;
+}
+
+.mule-scheduling-charts {
+    display: grid;
+    min-height: 430px;
+    grid-template-columns: minmax(0, 1.75fr) minmax(300px, .8fr);
+    gap: 16px;
+}
+
+.mule-scheduling-panel {
+    position: relative;
+    display: grid;
+    min-width: 0;
+    min-height: 390px;
+    grid-template-rows: auto minmax(300px, 1fr);
+    padding: 15px;
+    border: 1px solid var(--mule-scheduling-border);
+    border-radius: 8px;
+    background: var(--mule-scheduling-surface);
+}
+
+.mule-scheduling-panel h2 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 680;
+}
+
+.mule-scheduling-panel > header > span {
+    color: var(--mule-scheduling-muted);
+    font-size: 10px;
+}
+
+.mule-scheduling-panel > div:not(.mule-scheduling-chart-skeleton) {
+    min-height: 300px;
+}
+
+.mule-scheduling-chart-skeleton {
+    position: absolute;
+    inset: 70px 18px 20px;
+    display: none;
+    align-content: end;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    background: var(--mule-scheduling-surface);
+}
+
+.mule-scheduling-chart-skeleton span {
+    display: block;
+    height: 45%;
+    border-radius: 4px 4px 0 0;
+    background: color-mix(in srgb, var(--mule-scheduling-primary) 10%, var(--z-subtle, #f0edf4));
+    animation: mule-scheduling-pulse 1.1s ease-in-out infinite alternate;
+}
+
+.mule-scheduling-chart-skeleton span:nth-child(2) { height: 76%; animation-delay: .12s; }
+.mule-scheduling-chart-skeleton span:nth-child(3) { height: 58%; animation-delay: .24s; }
+.mule-scheduling-chart-skeleton span:nth-child(4) { height: 88%; animation-delay: .36s; }
+.mule-scheduling-dashboard.is-loading .mule-scheduling-chart-skeleton { display: grid; }
+
+.mule-scheduling-grid {
+    height: calc(100dvh - var(--z-topbar-height, 52px));
+    min-height: 520px;
+    padding: 12px;
+    overflow: hidden;
+}
+
+.mule-scheduling-grid-surface {
+    display: grid;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    overflow: hidden;
+    border: 1px solid var(--mule-scheduling-border);
+    border-radius: 8px;
+    background: var(--mule-scheduling-surface);
+}
+
+.mule-scheduling-grid-toolbar {
+    min-height: 48px;
+    justify-content: flex-start;
+    padding: 7px 9px;
+    border-bottom: 1px solid var(--mule-scheduling-border);
+}
+
+.mule-scheduling-search {
+    display: flex;
+    width: min(340px, 31vw);
+    min-width: 210px;
+    height: 32px;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+    border: 1px solid var(--mule-scheduling-border);
+    border-radius: 6px;
+    background: var(--mule-scheduling-canvas);
+    color: var(--mule-scheduling-muted);
+}
+
+.mule-scheduling-search input {
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--mule-scheduling-text);
+    font-size: 11px;
+}
+
+.mule-scheduling-tabs {
+    display: inline-flex;
+    min-width: max-content;
+    align-items: center;
+    gap: 2px;
+}
+
+.mule-scheduling-tabs button {
+    height: 28px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--mule-scheduling-muted);
+    font-size: 10px;
+    cursor: pointer;
+}
+
+.mule-scheduling-tabs button[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--mule-scheduling-primary) 11%, transparent);
+    color: var(--mule-scheduling-primary);
+    font-weight: 680;
+}
+
+.mule-scheduling-grid-tools {
+    margin-left: auto;
+}
+
+.mule-scheduling-grid-tools [data-feedback] {
+    color: var(--mule-scheduling-muted);
+    font-size: 9px;
+}
+
+.mule-scheduling-grid-tools [data-feedback].danger {
+    color: var(--z-danger, #c12c3f);
+}
+
+#muleSchedulingGrid,
+#muleSchedulingGrid .ag-root-wrapper {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    color-scheme: light;
+}
+
+:root[data-zoorce-theme="dark"] #muleSchedulingGrid,
+:root[data-zoorce-theme="dark"] #muleSchedulingGrid .ag-root-wrapper {
+    color-scheme: dark;
+}
+
+#muleSchedulingGrid .ag-root-wrapper {
+    border: 0;
+}
+
+#muleSchedulingGrid .ag-body-horizontal-scroll {
+    display: none;
+}
+
+#muleSchedulingGrid .ag-cell {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    overflow: hidden;
+}
+
+#muleSchedulingGrid .ag-cell-value {
+    width: 100%;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.mule-scheduling-primary {
+    display: grid;
+    min-width: 0;
+    line-height: 1.15;
+}
+
+.mule-scheduling-primary strong,
+.mule-scheduling-primary small,
+.mule-scheduling-mono,
+.mule-scheduling-date {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mule-scheduling-primary strong {
+    font-size: 10px;
+    font-weight: 650;
+}
+
+.mule-scheduling-primary small {
+    color: var(--mule-scheduling-muted);
+    font-size: 8px;
+}
+
+.mule-scheduling-mono,
+.mule-scheduling-date {
+    font: 9px ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.mule-scheduling-copy-value {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 5px;
+}
+
+.mule-scheduling-copy-value > span {
+    min-width: 0;
+    flex: 1;
+}
+
+.mule-scheduling-copy-value button,
+.mule-scheduling-row-actions button {
+    display: inline-grid;
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
+    padding: 0;
+    place-items: center;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--mule-scheduling-muted);
+    cursor: pointer;
+}
+
+.mule-scheduling-copy-value button:hover,
+.mule-scheduling-row-actions button:hover {
+    background: color-mix(in srgb, var(--mule-scheduling-primary) 11%, transparent);
+    color: var(--mule-scheduling-primary);
+}
+
+.mule-scheduling-row-actions {
+    display: flex;
+    width: 100%;
+    justify-content: flex-end;
+    gap: 2px;
+}
+
+.mule-scheduling-state {
+    display: inline-flex;
+    min-height: 20px;
+    align-items: center;
+    padding: 0 7px;
+    border: 1px solid var(--mule-scheduling-border);
+    border-radius: 999px;
+    background: var(--z-subtle, #f0edf4);
+    color: var(--mule-scheduling-muted);
+    font-size: 9px;
+    font-weight: 650;
+}
+
+.mule-scheduling-state[data-status="active"],
+.mule-scheduling-state[data-status="completed"] {
+    border-color: color-mix(in srgb, #16845b 36%, transparent);
+    background: color-mix(in srgb, #16845b 10%, transparent);
+    color: #16845b;
+}
+
+.mule-scheduling-state[data-status="paused"],
+.mule-scheduling-state[data-status="pending"],
+.mule-scheduling-state[data-status="claimed"],
+.mule-scheduling-state[data-status="materializing"] {
+    border-color: color-mix(in srgb, #b47a13 38%, transparent);
+    background: color-mix(in srgb, #b47a13 10%, transparent);
+    color: #9a650e;
+}
+
+.mule-scheduling-state[data-status="running"],
+.mule-scheduling-state[data-status="enqueued"] {
+    border-color: color-mix(in srgb, var(--mule-scheduling-primary) 38%, transparent);
+    background: color-mix(in srgb, var(--mule-scheduling-primary) 10%, transparent);
+    color: var(--mule-scheduling-primary);
+}
+
+.mule-scheduling-state[data-status="failed"],
+.mule-scheduling-state[data-status="faulted"] {
+    border-color: color-mix(in srgb, var(--z-danger, #c12c3f) 38%, transparent);
+    background: color-mix(in srgb, var(--z-danger, #c12c3f) 9%, transparent);
+    color: var(--z-danger, #c12c3f);
+}
+
+.mule-scheduling-grid-footer {
+    display: flex;
+    min-height: 30px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    border-top: 1px solid var(--mule-scheduling-border);
+    color: var(--mule-scheduling-muted);
+    font-size: 9px;
+}
+
+.mule-scheduling-grid-footer > span:first-child {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.mule-scheduling-grid-footer i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #16845b;
+}
+
+.mule-scheduling-dialog {
+    width: min(430px, calc(100vw - 24px));
+    padding: 0;
+    border: 1px solid var(--mule-scheduling-border);
+    border-radius: 8px;
+    background: var(--mule-scheduling-surface);
+    color: var(--mule-scheduling-text);
+    box-shadow: 0 20px 50px color-mix(in srgb, #000 24%, transparent);
+}
+
+.mule-scheduling-dialog::backdrop {
+    background: color-mix(in srgb, #120c19 44%, transparent);
+}
+
+.mule-scheduling-dialog form {
+    display: grid;
+    gap: 13px;
+}
+
+.mule-scheduling-dialog header,
+.mule-scheduling-dialog footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 13px;
+}
+
+.mule-scheduling-dialog header { border-bottom: 1px solid var(--mule-scheduling-border); }
+.mule-scheduling-dialog footer { justify-content: flex-end; border-top: 1px solid var(--mule-scheduling-border); }
+.mule-scheduling-dialog h2 { margin: 2px 0 0; font-size: 13px; }
+.mule-scheduling-dialog header span,
+.mule-scheduling-dialog label span { color: var(--mule-scheduling-muted); font-size: 9px; }
+.mule-scheduling-dialog p,
+.mule-scheduling-dialog label { margin: 0; padding: 0 13px; font-size: 11px; }
+.mule-scheduling-dialog label { display: grid; gap: 5px; }
+.mule-scheduling-dialog textarea {
+    width: 100%;
+    resize: vertical;
+    border: 1px solid var(--mule-scheduling-border);
+    border-radius: 6px;
+    background: var(--mule-scheduling-canvas);
+    color: var(--mule-scheduling-text);
+}
+.mule-scheduling-dialog-error { color: var(--z-danger, #c12c3f); }
+.mule-scheduling-dialog footer button {
+    min-height: 30px;
+    padding: 0 12px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: var(--mule-scheduling-primary);
+    color: var(--z-primary-foreground, #fff);
+    cursor: pointer;
+}
+.mule-scheduling-dialog footer button.secondary {
+    border-color: var(--mule-scheduling-border);
+    background: var(--mule-scheduling-surface);
+    color: var(--mule-scheduling-text);
+}
+.mule-scheduling-dialog footer button.danger { background: var(--z-danger, #c12c3f); }
+
+.mule-scheduling-details dl {
+    display: grid;
+    grid-template-columns: 105px minmax(0, 1fr);
+    gap: 9px 12px;
+    margin: 0;
+    padding: 4px 13px 13px;
+}
+
+.mule-scheduling-details dt {
+    color: var(--mule-scheduling-muted);
+    font-size: 9px;
+}
+
+.mule-scheduling-details dd {
+    display: flex;
+    min-width: 0;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 0;
+    font: 9px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.mule-scheduling-details dd > span {
+    min-width: 0;
+    flex: 1;
+    overflow-wrap: anywhere;
+}
+
+.mule-scheduling-details dd > button {
+    display: inline-grid;
+    width: 22px;
+    height: 22px;
+    flex: 0 0 22px;
+    padding: 0;
+    place-items: center;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--mule-scheduling-muted);
+    cursor: pointer;
+}
+
+.mule-scheduling-details dd > button:hover {
+    background: color-mix(in srgb, var(--mule-scheduling-primary) 11%, transparent);
+    color: var(--mule-scheduling-primary);
+}
+
+.mule-scheduling-detail-error {
+    max-height: 120px;
+    overflow: auto;
+    color: var(--z-danger, #c12c3f);
+}
+
+@keyframes mule-scheduling-shimmer { to { background-position: -200% 0; } }
+@keyframes mule-scheduling-pulse { to { opacity: .42; } }
+
+@media (max-width: 1100px) {
+    .mule-scheduling-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .mule-scheduling-metric:nth-child(3) { border-right: 0; }
+    .mule-scheduling-metric:nth-child(-n+3) { border-bottom: 1px solid var(--mule-scheduling-border); }
+    .mule-scheduling-charts { grid-template-columns: 1fr; }
+    .mule-scheduling-dashboard { overflow: auto; }
+}
+
+@media (max-width: 760px) {
+    .mule-scheduling-dashboard { padding: 10px; }
+    .mule-scheduling-heading { align-items: flex-start; flex-direction: column; }
+    .mule-scheduling-grid { padding: 8px; }
+    .mule-scheduling-grid-toolbar { flex-wrap: wrap; }
+    .mule-scheduling-search { width: 100%; }
+    .mule-scheduling-tabs { max-width: 100%; overflow-x: auto; }
+    .mule-scheduling-grid-tools { width: 100%; margin-left: 0; justify-content: flex-end; }
+}
+
+@media (max-width: 520px) {
+    .mule-scheduling-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .mule-scheduling-metric { border-right: 0; border-bottom: 1px solid var(--mule-scheduling-border); }
+    .mule-scheduling-metric:nth-child(odd) { border-right: 1px solid var(--mule-scheduling-border); }
+    .mule-scheduling-metric:nth-last-child(-n+2) { border-bottom: 0; }
+}

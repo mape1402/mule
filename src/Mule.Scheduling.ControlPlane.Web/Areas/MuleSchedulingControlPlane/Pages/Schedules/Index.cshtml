@@ -1,0 +1,47 @@
+@page
+@using System.Text.Json
+@model Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Schedules.IndexModel
+@{ ViewData["Title"] = "Schedules"; }
+@section Head {
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.Scheduling.ControlPlane.Web/css/scheduling.css" asp-append-version="true" />
+}
+<main class="mule-scheduling-grid" data-scheduling-grid data-kind="schedules" data-source="@Url.Page(null, "List")" data-command="@Url.Page(null, "Command")" data-command-status="@Url.Page(null, "Command")">
+    @Html.AntiForgeryToken()
+    <section class="mule-scheduling-grid-surface" aria-label="Task schedules">
+        <div class="mule-scheduling-grid-toolbar">
+            <label class="mule-scheduling-search"><i class="bi bi-search" aria-hidden="true"></i><input type="search" data-search placeholder="Search schedule, task, service, or lane" aria-label="Search schedules" autocomplete="off" /></label>
+            <div class="mule-scheduling-tabs" role="group" aria-label="Schedule status">
+                <button type="button" data-status="" aria-pressed="true">All</button>
+                <button type="button" data-status="Active" aria-pressed="false">Active</button>
+                <button type="button" data-status="Paused" aria-pressed="false">Paused</button>
+                <button type="button" data-status="Completed" aria-pressed="false">Completed</button>
+            </div>
+            <div class="mule-scheduling-grid-tools">
+                <span data-feedback role="status" aria-live="polite"></span>
+                <button type="button" class="mule-scheduling-icon" data-refresh title="Refresh schedules" aria-label="Refresh schedules"><i class="bi bi-arrow-clockwise"></i></button>
+                <button type="button" class="mule-scheduling-icon" data-density title="Toggle density" aria-label="Toggle density"><i class="bi bi-arrows-collapse"></i></button>
+                <button type="button" class="mule-scheduling-icon" data-fit title="Fit columns" aria-label="Fit columns"><i class="bi bi-arrows-expand-vertical"></i></button>
+            </div>
+        </div>
+        <div id="muleSchedulingGrid" aria-label="Schedules grid"></div>
+        <footer class="mule-scheduling-grid-footer"><span><i></i>Live updates</span><span data-count>0 schedules</span></footer>
+    </section>
+    <dialog class="mule-scheduling-dialog" data-command-dialog>
+        <form method="dialog" data-command-form>
+            <header><div><span>Schedule command</span><h2 data-dialog-title></h2></div><button type="button" class="mule-scheduling-icon" data-dialog-close aria-label="Close"><i class="bi bi-x-lg"></i></button></header>
+            <p data-dialog-copy></p>
+            <label><span>Reason</span><textarea rows="3" maxlength="512" data-command-reason></textarea></label>
+            <p class="mule-scheduling-dialog-error" data-dialog-error role="alert" hidden></p>
+            <footer><button type="button" class="secondary" data-dialog-close>Back</button><button type="submit" data-dialog-confirm>Confirm</button></footer>
+        </form>
+    </dialog>
+</main>
+@section Scripts {
+    <script>window.MuleControlPlane = { hubPath: @Html.Raw(JsonSerializer.Serialize(Model.LiveHubPath)) };</script>
+    <script src="https://cdn.jsdelivr.net/npm/@@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/dist/ag-grid-community.min.js"></script>
+    <script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-live.js" asp-append-version="true"></script>
+    <script src="/_content/Mule.DurableActions.Scheduling.ControlPlane.Web/js/scheduling-grid.js" asp-append-version="true"></script>
+}
