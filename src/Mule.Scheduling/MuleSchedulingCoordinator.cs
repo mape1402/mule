@@ -247,8 +247,8 @@ internal sealed class MuleSchedulingCoordinator
             MuleScheduledTaskAction.Key,
             new MuleScheduledTaskInvocation(
                 occurrence.Id,
-                occurrence.Name,
-                occurrence.TaskKey,
+                occurrence.Name.Value,
+                occurrence.TaskKey.Value,
                 occurrence.Request,
                 occurrence.ScheduledOnUtc),
             options =>

@@ -4,8 +4,8 @@ using Microsoft.Extensions.Options;
 
 internal sealed record MuleScheduledTaskInvocation(
     Ulid OccurrenceId,
-    MuleTaskName Name,
-    MuleTaskKey TaskKey,
+    string Name,
+    string TaskKey,
     string Request,
     DateTimeOffset ScheduledOnUtc);
 
@@ -35,16 +35,18 @@ internal sealed class MuleScheduledTaskAction : IMuleAction<MuleScheduledTaskInv
         CancellationToken cancellationToken)
     {
         var invocation = context.Payload;
+        var taskName = MuleTaskName.From(invocation.Name);
+        var taskKey = MuleTaskKey.From(invocation.TaskKey);
         var now = _timeProvider.GetUtcNow();
         await _storage.MarkOccurrenceRunningAsync(invocation.OccurrenceId, context.Id, now, cancellationToken);
 
         try
         {
-            var descriptor = _registry.Get(invocation.TaskKey);
+            var descriptor = _registry.Get(taskKey);
             await descriptor.ExecuteAsync(new(
                 invocation.OccurrenceId,
-                invocation.Name,
-                invocation.TaskKey,
+                taskName,
+                taskKey,
                 invocation.Request,
                 invocation.ScheduledOnUtc,
                 context.Id), context.Services, cancellationToken);
