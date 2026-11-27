@@ -28,6 +28,8 @@ public sealed class MuleTaskOccurrence
 
     public string Lane { get; set; } = MuleSettings.DefaultLane;
 
+    public MuleOverlapPolicy Overlap { get; set; } = MuleOverlapPolicy.Allow;
+
     public string CorrelationId { get; set; }
 
     public string Metadata { get; set; }

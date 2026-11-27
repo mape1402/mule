@@ -121,7 +121,8 @@ internal sealed class MuleSchedulingBuilder : IMuleSchedulingBuilder
             MuleTaskName.From(descriptor.Key.Value),
             descriptor,
             null,
-            (_, options) => Copy(attribute, options)));
+            (_, options) => Copy(attribute, options),
+            MuleScheduleSource.Attribute));
     }
 
     private static bool IsTaskContract(Type type)

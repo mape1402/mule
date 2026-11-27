@@ -108,6 +108,21 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         }
     }
 
+    public ValueTask<DateTimeOffset?> GetNextOccurrenceOnUtcAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            var value = _occurrences.Values
+                .Where(x => x.Status == MuleTaskOccurrenceStatus.Pending
+                            || x.Status == MuleTaskOccurrenceStatus.Claimed && x.ClaimExpiresOnUtc <= now)
+                .OrderBy(x => x.NotBeforeUtc)
+                .Select(x => (DateTimeOffset?)x.NotBeforeUtc)
+                .FirstOrDefault();
+            return ValueTask.FromResult(value);
+        }
+    }
+
     public ValueTask<bool> AdvanceScheduleAsync(
         Ulid scheduleId,
         Ulid claimToken,
@@ -144,11 +159,15 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            var pending = _occurrences.Values
+            var candidates = _occurrences.Values
                 .Where(x => x.NotBeforeUtc <= now
                             && (x.Status == MuleTaskOccurrenceStatus.Pending
                                 || x.Status == MuleTaskOccurrenceStatus.Claimed && x.ClaimExpiresOnUtc <= now))
                 .OrderBy(x => x.NotBeforeUtc)
+                .ThenBy(x => x.Id)
+                .ToArray();
+            var pending = candidates
+                .Where(CanClaim)
                 .Take(Math.Max(1, batchSize))
                 .ToArray();
             foreach (var occurrence in pending)
@@ -161,6 +180,19 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
                 occurrence.ConcurrencyToken = Ulid.NewUlid();
             }
             return ValueTask.FromResult<IReadOnlyCollection<MuleTaskOccurrence>>(pending.Select(Clone).ToArray());
+
+            bool CanClaim(MuleTaskOccurrence candidate)
+            {
+                if (candidate.ScheduleId == null || candidate.Overlap == MuleOverlapPolicy.Allow)
+                    return true;
+
+                return !_occurrences.Values.Any(other =>
+                    other.Id != candidate.Id
+                    && other.ScheduleId == candidate.ScheduleId
+                    && IsActive(other.Status)
+                    && (other.ScheduledOnUtc < candidate.ScheduledOnUtc
+                        || other.ScheduledOnUtc == candidate.ScheduledOnUtc && other.Id.CompareTo(candidate.Id) < 0));
+            }
         }
     }
 
@@ -176,8 +208,9 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         {
             if (!_occurrences.TryGetValue(occurrenceId, out var occurrence) || occurrence.ClaimToken != claimToken)
                 return ValueTask.FromResult(false);
-            occurrence.Status = MuleTaskOccurrenceStatus.Enqueued;
             occurrence.ActionId = actionId;
+            if (occurrence.Status == MuleTaskOccurrenceStatus.Claimed)
+                occurrence.Status = MuleTaskOccurrenceStatus.Enqueued;
             occurrence.ClaimOwner = null;
             occurrence.ClaimToken = null;
             occurrence.ClaimExpiresOnUtc = null;
@@ -213,8 +246,29 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         }
     }
 
-    public ValueTask MarkOccurrenceRunningAsync(Ulid occurrenceId, DateTimeOffset now, CancellationToken cancellationToken = default)
-        => UpdateOccurrenceAsync(occurrenceId, value => value.Status = MuleTaskOccurrenceStatus.Running, now, null, cancellationToken);
+    public ValueTask MarkOccurrenceRunningAsync(
+        Ulid occurrenceId,
+        Ulid actionId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+        => UpdateOccurrenceAsync(occurrenceId, value =>
+        {
+            value.ActionId = actionId;
+            value.Status = MuleTaskOccurrenceStatus.Running;
+        }, now, null, cancellationToken);
+
+    public ValueTask MarkOccurrenceRetryingAsync(
+        Ulid occurrenceId,
+        Ulid actionId,
+        string error,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+        => UpdateOccurrenceAsync(occurrenceId, value =>
+        {
+            value.ActionId = actionId;
+            value.Status = MuleTaskOccurrenceStatus.Enqueued;
+            value.LastError = error;
+        }, now, null, cancellationToken);
 
     public ValueTask MarkOccurrenceCompletedAsync(Ulid occurrenceId, DateTimeOffset now, CancellationToken cancellationToken = default)
         => UpdateOccurrenceAsync(occurrenceId, value => value.Status = MuleTaskOccurrenceStatus.Completed, now, now, cancellationToken);
@@ -326,6 +380,7 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         ScheduledOnUtc = value.ScheduledOnUtc,
         NotBeforeUtc = value.NotBeforeUtc,
         Lane = value.Lane,
+        Overlap = value.Overlap,
         CorrelationId = value.CorrelationId,
         Metadata = value.Metadata,
         ActionId = value.ActionId,
