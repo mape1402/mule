@@ -1,0 +1,59 @@
+@page
+@using System.Text.Json
+@model Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Executions.IndexModel
+@{ ViewData["Title"] = "Scheduled executions"; }
+@section Head {
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.Scheduling.ControlPlane.Web/css/scheduling.css" asp-append-version="true" />
+}
+<main class="mule-scheduling-grid" data-scheduling-grid data-kind="executions" data-source="@Url.Page(null, "List")">
+    <section class="mule-scheduling-grid-surface" aria-label="Scheduled task executions">
+        <div class="mule-scheduling-grid-toolbar">
+            <label class="mule-scheduling-search"><i class="bi bi-search" aria-hidden="true"></i><input type="search" data-search placeholder="Search task, service, occurrence, action, or correlation" aria-label="Search executions" autocomplete="off" /></label>
+            <div class="mule-scheduling-tabs" role="group" aria-label="Execution status">
+                <button type="button" data-status="" aria-pressed="true">All</button>
+                <button type="button" data-status="Pending" aria-pressed="false">Pending</button>
+                <button type="button" data-status="Running" aria-pressed="false">Running</button>
+                <button type="button" data-status="Failed" aria-pressed="false">Failed</button>
+                <button type="button" data-status="Completed" aria-pressed="false">Completed</button>
+            </div>
+            <div class="mule-scheduling-grid-tools">
+                <div class="mule-time-range" data-time-range role="group" aria-label="Execution time range">
+                    @foreach (var days in new[] { 1, 7, 30, 90, 120 })
+                    {
+                        <button type="button" data-days="@days" aria-pressed="@(days == 7 ? "true" : "false")">@days.ToString()d</button>
+                    }
+                </div>
+                <button type="button" class="mule-scheduling-icon" data-refresh title="Refresh executions" aria-label="Refresh executions"><i class="bi bi-arrow-clockwise"></i></button>
+                <button type="button" class="mule-scheduling-icon" data-density title="Toggle density" aria-label="Toggle density"><i class="bi bi-arrows-collapse"></i></button>
+                <button type="button" class="mule-scheduling-icon" data-fit title="Fit columns" aria-label="Fit columns"><i class="bi bi-arrows-expand-vertical"></i></button>
+            </div>
+        </div>
+        <div id="muleSchedulingGrid" aria-label="Scheduled executions grid"></div>
+        <footer class="mule-scheduling-grid-footer"><span><i></i>Live updates</span><span data-count>0 executions</span></footer>
+    </section>
+    <dialog class="mule-scheduling-dialog mule-scheduling-details" data-details-dialog>
+        <header><div><span>Execution details</span><h2 data-details-title></h2></div><button type="button" class="mule-scheduling-icon" data-details-close aria-label="Close"><i class="bi bi-x-lg"></i></button></header>
+        <dl>
+            <dt>Service / agent</dt><dd><span data-details-service></span></dd>
+            <dt>Occurrence ID</dt><dd><span data-details-occurrence></span><button type="button" data-copy-field="occurrence" title="Copy occurrence ID"><i class="bi bi-copy"></i></button></dd>
+            <dt>Schedule ID</dt><dd><span data-details-schedule></span><button type="button" data-copy-field="schedule" title="Copy schedule ID"><i class="bi bi-copy"></i></button></dd>
+            <dt>Action ID</dt><dd><span data-details-action></span><button type="button" data-copy-field="action" title="Copy action ID"><i class="bi bi-copy"></i></button></dd>
+            <dt>Correlation ID</dt><dd><span data-details-correlation></span><button type="button" data-copy-field="correlation" title="Copy correlation ID"><i class="bi bi-copy"></i></button></dd>
+            <dt>Task</dt><dd><span data-details-task></span><button type="button" data-copy-field="task" title="Copy task key"><i class="bi bi-copy"></i></button></dd>
+            <dt>Lane</dt><dd><span data-details-lane></span></dd>
+            <dt>Source</dt><dd><span data-details-source></span></dd>
+            <dt>Dispatch attempts</dt><dd><span data-details-attempts></span></dd>
+            <dt>Error</dt><dd class="mule-scheduling-detail-error"><span data-details-error></span><button type="button" data-copy-field="error" title="Copy error"><i class="bi bi-copy"></i></button></dd>
+        </dl>
+        <footer><button type="button" class="secondary" data-details-close>Close</button></footer>
+    </dialog>
+</main>
+@section Scripts {
+    <script>window.MuleControlPlane = { hubPath: @Html.Raw(JsonSerializer.Serialize(Model.LiveHubPath)) };</script>
+    <script src="https://cdn.jsdelivr.net/npm/@@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/dist/ag-grid-community.min.js"></script>
+    <script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-live.js" asp-append-version="true"></script>
+    <script src="/_content/Mule.DurableActions.Scheduling.ControlPlane.Web/js/scheduling-grid.js" asp-append-version="true"></script>
+}
