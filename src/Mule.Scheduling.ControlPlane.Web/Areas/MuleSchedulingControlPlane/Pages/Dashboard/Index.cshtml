@@ -1,0 +1,59 @@
+@page
+@using System.Text.Json
+@model Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Dashboard.IndexModel
+@{ ViewData["Title"] = "Scheduling"; }
+@section Head {
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.Scheduling.ControlPlane.Web/css/scheduling.css" asp-append-version="true" />
+}
+<main class="mule-scheduling-dashboard is-loading" data-scheduling-dashboard data-source="@Url.Page(null, "Snapshot")" aria-busy="true">
+    <header class="mule-scheduling-heading">
+        <div><span class="mule-scheduling-kicker">Scheduling</span><h1>Task operations</h1><p>Durable schedules and their recent executions across connected services.</p></div>
+        <div class="mule-scheduling-tools">
+            <div class="mule-time-range" data-time-range role="group" aria-label="Scheduling dashboard time range">
+                @foreach (var days in new[] { 1, 7, 30, 90, 120 })
+                {
+                    <button type="button" data-days="@days" aria-pressed="@(days == 7 ? "true" : "false")">@days.ToString()d</button>
+                }
+            </div>
+            <button type="button" class="mule-scheduling-icon" data-refresh title="Refresh dashboard" aria-label="Refresh dashboard"><i class="bi bi-arrow-clockwise"></i></button>
+        </div>
+    </header>
+    <section class="mule-scheduling-metrics" aria-label="Scheduling metrics">
+        @foreach (var metric in new[]
+        {
+            ("activeSchedules", "Active schedules", "calendar2-check"),
+            ("pausedSchedules", "Paused schedules", "pause-circle"),
+            ("pendingOccurrences", "Pending", "clock"),
+            ("runningOccurrences", "Running", "activity"),
+            ("completedOccurrences", "Completed", "check2-circle"),
+            ("failedOccurrences", "Failed", "exclamation-circle")
+        })
+        {
+            <article class="mule-scheduling-metric">
+                <i class="bi bi-@metric.Item3" aria-hidden="true"></i>
+                <div><span>@metric.Item2</span><strong data-metric="@metric.Item1">0</strong><span class="mule-scheduling-skeleton" aria-hidden="true"></span></div>
+            </article>
+        }
+    </section>
+    <section class="mule-scheduling-charts" aria-label="Scheduling charts">
+        <article class="mule-scheduling-panel mule-scheduling-activity">
+            <header><div><h2>Execution activity</h2><p>Scheduled, completed, and failed occurrences.</p></div><span data-range-label>7d</span></header>
+            <div id="muleSchedulingActivity" aria-label="Scheduling execution activity"></div>
+            <div class="mule-scheduling-chart-skeleton" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        </article>
+        <article class="mule-scheduling-panel mule-scheduling-status">
+            <header><div><h2>Current execution state</h2><p>Distribution for the selected period.</p></div></header>
+            <div id="muleSchedulingStatus" aria-label="Scheduling execution status"></div>
+            <div class="mule-scheduling-chart-skeleton" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        </article>
+    </section>
+</main>
+@section Scripts {
+    <script>window.MuleControlPlane = { hubPath: @Html.Raw(JsonSerializer.Serialize(Model.LiveHubPath)) };</script>
+    <script src="https://cdn.jsdelivr.net/npm/@@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
+    <script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-live.js" asp-append-version="true"></script>
+    <script src="/_content/Mule.DurableActions.Scheduling.ControlPlane.Web/js/scheduling-dashboard.js" asp-append-version="true"></script>
+}
