@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Mule.Scheduling.ControlPlane\Mule.Scheduling.ControlPlane.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ControlPlane.Transport.Local\Mule.ControlPlane.Transport.Local.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>
