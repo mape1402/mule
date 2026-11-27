@@ -14,5 +14,7 @@ public enum MuleLifecycleEventKind
     ReplayAccepted = 9,
     ReplayRejected = 10,
     ReplayCompleted = 11,
-    ReplayFailed = 12
+    ReplayFailed = 12,
+    ActionProgress = 13,
+    ActionResult = 14
 }

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.Results.ControlPlane.Web</PackageId>
+    <Title>Mule Results Control Plane Web UI</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Optional AG Grid operations UI for Mule action results and progress.</Description>
+    <PackageTags>$(PackageTags);results;progress;control-plane;ui;ag-grid</PackageTags>
+    <AddRazorSupportForMvc>true</AddRazorSupportForMvc>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Zoorce.Web.UI" Version="1.4.0" />
+    <ProjectReference Include="..\Mule.Results.ControlPlane\Mule.Results.ControlPlane.csproj" />
+    <ProjectReference Include="..\Mule.ControlPlane.Web\Mule.ControlPlane.Web.csproj" />
+  </ItemGroup>
+</Project>

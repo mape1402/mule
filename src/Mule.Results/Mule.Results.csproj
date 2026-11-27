@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.Results</PackageId>
+    <Title>Mule Action Results and Progress</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Durable action results and incremental progress reporting for Mule runtimes.</Description>
+    <PackageTags>$(PackageTags);results;progress;checkpoints;observability</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Mule\Mule.csproj" />
+  </ItemGroup>
+</Project>

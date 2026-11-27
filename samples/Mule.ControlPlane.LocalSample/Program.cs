@@ -8,6 +8,8 @@ using Mule.ControlPlane.Storage.EntityFrameworkCore;
 using Mule.EntityFrameworkCore;
 using Mule.Governance.ControlPlane;
 using Mule.MultiTenancy;
+using Mule.Results;
+using Mule.Results.ControlPlane;
 using Mule.Scheduling;
 using Mule.Scheduling.ControlPlane;
 
@@ -32,6 +34,7 @@ builder.Services.AddMuleControlPlane(controlPlane => controlPlane
     .UseMuleGovernance()
     .UseMuleRecoveryWorkbench()
     .UseMuleScheduling()
+    .UseMuleResults()
     .UseWeb(options =>
     {
         options.ApplicationName = "Mule Local Operations";
@@ -40,10 +43,17 @@ builder.Services.AddMuleControlPlane(controlPlane => controlPlane
     })
     .UseMuleSchedulingWeb()
     .UseMuleGovernanceWeb()
-    .UseMuleRecoveryWorkbenchWeb());
+    .UseMuleRecoveryWorkbenchWeb()
+    .UseMuleResultsWeb());
 builder.Services.AddScoped<PaymentService>();
 builder.Services.AddMule(mule => mule
     .UseEntityFrameworkCore<SampleRuntimeDbContext>()
+    .UseResults(options =>
+    {
+        options.IncludePayloadInLifecycleEvents = true;
+        options.MaximumLifecyclePayloadLength = 64 * 1024;
+    })
+    .UseEntityFrameworkResults<SampleRuntimeDbContext>()
     .Configure(options =>
     {
         options.MaxDegreeOfParallelism = 16;
@@ -99,6 +109,7 @@ builder.Services.AddMule(mule => mule
     }, agent => agent
         .UseMuleGovernance()
         .UseMuleScheduling()
+        .UseMuleResults()
         .UseEntityFrameworkCoreJournal<SampleRuntimeDbContext>()
         .UseLocalTransport()));
 
@@ -174,12 +185,24 @@ app.MapPost("/sample/enqueue-failure", async (IMuleClient mule, IMuleTenantConte
         cancellationToken);
     return Results.Accepted(value: new { ActionId = actionId });
 });
+app.MapGet("/sample/results/{actionId}", async (string actionId, IMuleResultsStorage storage, CancellationToken cancellationToken) =>
+{
+    if (!Ulid.TryParse(actionId, out var id)) return Results.BadRequest(new { Error = "Invalid action ID." });
+    return Results.Ok(new
+    {
+        ActionId = id,
+        Result = await storage.GetResultAsync(id, cancellationToken),
+        Progress = await storage.GetProgressAsync(id, cancellationToken)
+    });
+});
 
 await app.RunAsync();
 
 public sealed class SampleRuntimeDbContext(DbContextOptions<SampleRuntimeDbContext> options) : DbContext(options);
 
 public sealed record CapturePayment(string OrderId, decimal Amount, bool Fail = false);
+public sealed record CapturePaymentProgress(string OrderId, string Stage);
+public sealed record CapturePaymentResult(string OrderId, decimal Amount, string Status);
 public sealed record SettlementRequest(string Currency, int AccountCount);
 
 public static class SampleActions
@@ -195,12 +218,31 @@ public sealed class PaymentService(IMuleTenantContextAccessor tenants)
     {
         if (tenants.Current?.Tenant != context.Tenant)
             throw new InvalidOperationException("The action tenant was not restored in the handler scope.");
+        await context.ReportProgressAsync(
+            new CapturePaymentProgress(context.Payload.OrderId, "validating"),
+            options =>
+            {
+                options.Percent = 20;
+                options.Message = "Validating payment";
+            },
+            cancellationToken);
         await Task.Delay(Random.Shared.Next(150, 650), cancellationToken);
         var shouldFail = context.Payload.Fail
             ? DemoFailures.TryAdd(context.Payload.OrderId, 0)
-            : Random.Shared.Next(0, 20) == 0;
+            : false;
         if (shouldFail)
             throw new InvalidOperationException($"The payment gateway rejected {context.Payload.OrderId}.");
+        await context.ReportProgressAsync(
+            new CapturePaymentProgress(context.Payload.OrderId, "captured"),
+            options =>
+            {
+                options.Percent = 100;
+                options.Message = "Payment captured";
+            },
+            cancellationToken);
+        await context.SetResultAsync(
+            new CapturePaymentResult(context.Payload.OrderId, context.Payload.Amount, "captured"),
+            cancellationToken: cancellationToken);
     }
 }
 
