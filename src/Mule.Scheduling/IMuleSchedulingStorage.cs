@@ -10,6 +10,15 @@ public interface IMuleSchedulingStorage
 
     ValueTask<MuleTaskOccurrence> FindOccurrenceAsync(Ulid occurrenceId, CancellationToken cancellationToken = default);
 
+    ValueTask<MuleSchedule> UpdateScheduleStateAsync(
+        MuleTaskName name,
+        MuleScheduleStatus status,
+        DateTimeOffset? nextOccurrenceOnUtc,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default);
+
+    ValueTask<bool> DeleteScheduleAsync(MuleTaskName name, CancellationToken cancellationToken = default);
+
     ValueTask<IReadOnlyCollection<MuleSchedule>> ClaimDueSchedulesAsync(
         DateTimeOffset now,
         string owner,

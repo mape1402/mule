@@ -75,6 +75,40 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
     public async ValueTask<MuleTaskOccurrence> FindOccurrenceAsync(Ulid occurrenceId, CancellationToken cancellationToken = default)
         => await Occurrences.AsNoTracking().SingleOrDefaultAsync(x => x.Id == occurrenceId, cancellationToken);
 
+    public async ValueTask<MuleSchedule> UpdateScheduleStateAsync(
+        MuleTaskName name,
+        MuleScheduleStatus status,
+        DateTimeOffset? nextOccurrenceOnUtc,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+    {
+        _dbContext.ChangeTracker.Clear();
+        var schedule = await Schedules.SingleOrDefaultAsync(x => x.Name == name, cancellationToken)
+            ?? throw new InvalidOperationException($"Schedule '{name}' was not found.");
+        schedule.Status = status;
+        schedule.NextOccurrenceOnUtc = nextOccurrenceOnUtc;
+        schedule.UpdatedOnUtc = now;
+        schedule.Revision++;
+        schedule.ConcurrencyToken = Ulid.NewUlid();
+        if (!await TrySaveAsync(cancellationToken))
+            throw new DbUpdateConcurrencyException($"Schedule '{name}' changed concurrently.");
+        return Clone(schedule);
+    }
+
+    public async ValueTask<bool> DeleteScheduleAsync(
+        MuleTaskName name,
+        CancellationToken cancellationToken = default)
+    {
+        _dbContext.ChangeTracker.Clear();
+        var schedule = await Schedules.SingleOrDefaultAsync(x => x.Name == name, cancellationToken);
+        if (schedule == null) return false;
+        if (await HasActiveOccurrenceAsync(schedule.Id, cancellationToken))
+            throw new InvalidOperationException($"Schedule '{name}' has active occurrences and cannot be deleted.");
+        Schedules.Remove(schedule);
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
     public async ValueTask<IReadOnlyCollection<MuleSchedule>> ClaimDueSchedulesAsync(
         DateTimeOffset now,
         string owner,

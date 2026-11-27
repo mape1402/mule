@@ -4,6 +4,13 @@ public interface IControlPlaneCommandHandler
 {
     ControlPlaneCommandKind Kind { get; }
 
+    ContractType CommandType => default;
+
+    bool CanHandle(ControlPlaneCommandEnvelope command)
+        => command != null
+           && command.Kind == Kind
+           && (string.IsNullOrWhiteSpace(CommandType.Value) || command.PayloadType == CommandType);
+
     ValueTask<ControlPlaneCommandExecutionResult> ExecuteAsync(
         ControlPlaneCommandEnvelope command,
         CancellationToken cancellationToken = default);

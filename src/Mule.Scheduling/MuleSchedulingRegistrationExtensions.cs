@@ -26,6 +26,7 @@ public static class MuleSchedulingRegistrationExtensions
             services.TryAddSingleton<IMuleSchedulingStorage, InMemoryMuleSchedulingStorage>();
             services.TryAddScoped<MuleTaskScheduler>();
             services.TryAddScoped<IMuleTaskScheduler>(provider => provider.GetRequiredService<MuleTaskScheduler>());
+            services.TryAddScoped<IMuleScheduleManager, MuleScheduleManager>();
             services.TryAddSingleton<MuleSchedulingCoordinator>();
             services.AddSingleton<IHostedService, MuleSchedulingHostedService>();
         });
