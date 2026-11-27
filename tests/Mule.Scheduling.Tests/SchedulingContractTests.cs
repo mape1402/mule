@@ -38,6 +38,7 @@ public sealed class SchedulingContractTests
         Assert.True(key == sameKey);
         Assert.False(key != sameKey);
         Assert.True(key.Equals((object)sameKey));
+        Assert.False(key.Equals((object)otherKey));
         Assert.False(key.Equals((object)"billing.statement:v1"));
         Assert.NotEqual(key.GetHashCode(), otherKey.GetHashCode());
         Assert.Equal("tenant_1.monthly-statement", name.Value);
@@ -45,8 +46,11 @@ public sealed class SchedulingContractTests
         Assert.True(name == sameName);
         Assert.False(name != sameName);
         Assert.True(name.Equals((object)sameName));
+        Assert.False(name.Equals((object)otherName));
         Assert.False(name.Equals((object)"tenant_1.monthly-statement"));
         Assert.NotEqual(name.GetHashCode(), otherName.GetHashCode());
+        Assert.Equal(StringComparer.Ordinal.GetHashCode(string.Empty), default(MuleTaskKey).GetHashCode());
+        Assert.Equal(StringComparer.Ordinal.GetHashCode(string.Empty), default(MuleTaskName).GetHashCode());
     }
 
     [Fact]

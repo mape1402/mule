@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Mule.Scheduling.Testing.Tests" />
     <ProjectReference Include="..\Mule.Scheduling\Mule.Scheduling.csproj" />
     <ProjectReference Include="..\Mule.Testing\Mule.Testing.csproj" />
   </ItemGroup>

@@ -25,13 +25,22 @@ public sealed class MuleSchedulingControlPlaneTests
         var observer = provider.GetRequiredService<IEnumerable<IMuleSchedulingObserver>>().Single();
         var schedule = Schedule();
         var occurrence = Occurrence(schedule.Id);
+        occurrence.ScheduleId = null;
+        occurrence.ActionId = Ulid.NewUlid();
 
         await observer.OnEventAsync(new(MuleSchedulingEventKind.ScheduleChanged, Now, Schedule: schedule));
         await observer.OnEventAsync(new(MuleSchedulingEventKind.OccurrenceChanged, Now, Occurrence: occurrence));
+        var scheduledOccurrence = Occurrence(schedule.Id);
+        scheduledOccurrence.ActionId = null;
+        await observer.OnEventAsync(new(
+            MuleSchedulingEventKind.OccurrenceChanged,
+            Now,
+            Occurrence: scheduledOccurrence));
         await observer.OnEventAsync(new(MuleSchedulingEventKind.ScheduleDeleted, Now, ScheduleName: schedule.Name));
 
         Assert.Collection(journal.Events,
             item => Assert.Equal(MuleSchedulingControlPlaneContracts.ScheduleChanged, item.PayloadType),
+            item => Assert.Equal(MuleSchedulingControlPlaneContracts.OccurrenceChanged, item.PayloadType),
             item => Assert.Equal(MuleSchedulingControlPlaneContracts.OccurrenceChanged, item.PayloadType),
             item => Assert.Equal(MuleSchedulingControlPlaneContracts.ScheduleDeleted, item.PayloadType));
         Assert.All(journal.Events, item => Assert.Equal(ControlPlaneEventKind.Extension, item.Kind));
@@ -118,10 +127,88 @@ public sealed class MuleSchedulingControlPlaneTests
         var delete = handlers.Single(x => x.CommandType == MuleSchedulingControlPlaneContracts.DeleteSchedule);
 
         var invalid = await pause.ExecuteAsync(Command(MuleSchedulingControlPlaneContracts.PauseSchedule, "") with { Payload = [] });
+        var missingBody = await pause.ExecuteAsync(Command(MuleSchedulingControlPlaneContracts.PauseSchedule, "unused") with
+        {
+            Payload = JsonSerializer.SerializeToUtf8Bytes<object>(null, Json)
+        });
+        var missingName = await pause.ExecuteAsync(Command(MuleSchedulingControlPlaneContracts.PauseSchedule, " "));
         var missing = await delete.ExecuteAsync(Command(MuleSchedulingControlPlaneContracts.DeleteSchedule, "missing"));
 
         Assert.Equal("invalid_schedule", invalid.ErrorCode);
+        Assert.Equal("invalid_schedule", missingBody.ErrorCode);
+        Assert.Equal("invalid_schedule", missingName.ErrorCode);
         Assert.Equal("schedule_not_found", missing.ErrorCode);
+    }
+
+    [Fact]
+    public async Task EveryScheduleCommandExecutesItsMatchingManagerOperation()
+    {
+        var manager = new RecordingScheduleManager();
+        var services = new ServiceCollection();
+        services.AddOptions<MuleControlPlaneAgentOptions>().Configure(options => options.Identity = Identity());
+        services.AddSingleton<IMuleScheduleManager>(manager);
+        services.AddSingleton<IControlPlaneJournal, RecordingJournal>();
+        new AgentBuilder(services).UseMuleScheduling();
+        await using var provider = services.BuildServiceProvider();
+        var handlers = provider.GetServices<IControlPlaneCommandHandler>().ToArray();
+
+        foreach (var type in new[]
+                 {
+                     MuleSchedulingControlPlaneContracts.ResumeSchedule,
+                     MuleSchedulingControlPlaneContracts.TriggerSchedule,
+                     MuleSchedulingControlPlaneContracts.DeleteSchedule
+                 })
+        {
+            var handler = handlers.Single(item => item.CommandType == type);
+            var result = await handler.ExecuteAsync(Command(type, "invoice.hourly"));
+            Assert.Equal(ControlPlaneCommandStatus.Completed, result.Status);
+            if (type != MuleSchedulingControlPlaneContracts.DeleteSchedule)
+                Assert.NotEmpty(result.Payload ?? []);
+        }
+
+        Assert.Equal(
+            ["resume:invoice.hourly", "trigger:invoice.hourly", "delete:invoice.hourly"],
+            manager.Operations);
+    }
+
+    [Fact]
+    public async Task CommandHandlerRejectsMalformedJson()
+    {
+        var manager = new RecordingScheduleManager();
+        var handler = new PauseMuleScheduleCommandHandler(manager);
+        var malformed = Command(MuleSchedulingControlPlaneContracts.PauseSchedule, "unused") with
+        {
+            Payload = [0xff]
+        };
+
+        var result = await ((IControlPlaneCommandHandler)handler).ExecuteAsync(malformed);
+
+        Assert.Equal(ControlPlaneCommandStatus.Rejected, result.Status);
+        Assert.Equal("invalid_schedule", result.ErrorCode);
+        Assert.Throws<ArgumentNullException>(() => new PauseMuleScheduleCommandHandler(null));
+    }
+
+    [Fact]
+    public async Task ObserverAndProjectionRejectInvalidInputsAndIgnoreStaleDeletes()
+    {
+        var journal = new RecordingJournal();
+        var observer = new MuleSchedulingControlPlaneObserver(
+            journal,
+            Options.Create(new MuleControlPlaneAgentOptions { Identity = Identity() }));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () => await observer.OnEventAsync(
+            new((MuleSchedulingEventKind)999, Now)));
+
+        var projection = new MuleSchedulingControlPlaneProjection();
+        var identity = Identity();
+        var schedule = Schedule();
+        await projection.ProjectAsync(Envelope(
+            identity, 5, MuleSchedulingControlPlaneContracts.ScheduleChanged, SchedulePayload(schedule)));
+        await projection.ProjectAsync(Envelope(
+            identity, 4, MuleSchedulingControlPlaneContracts.ScheduleDeleted,
+            new MuleSchedulingScheduleCommand(schedule.Name.Value)));
+
+        Assert.Single(await projection.GetSchedulesAsync());
+        Assert.Equal("Mule Scheduling", new MuleSchedulingControlPlaneModule().Name);
     }
 
     [Fact]
@@ -138,6 +225,156 @@ public sealed class MuleSchedulingControlPlaneTests
         Assert.Contains(MuleSchedulingControlPlaneContracts.Capability, options.Identity.Capabilities);
         Assert.Contains(MuleSchedulingControlPlaneContracts.ScheduleChanged, module.EventTypes);
         Assert.Contains(ControlPlaneCommandKind.Extension, module.CommandKinds);
+
+        var withoutIdentity = new ServiceCollection();
+        withoutIdentity.AddOptions<MuleControlPlaneAgentOptions>();
+        new AgentBuilder(withoutIdentity).UseMuleScheduling();
+        using var identitylessProvider = withoutIdentity.BuildServiceProvider();
+        Assert.Null(identitylessProvider.GetRequiredService<IOptions<MuleControlPlaneAgentOptions>>().Value.Identity);
+    }
+
+    [Fact]
+    public async Task ObserverValidatesDependenciesAndEventPayloads()
+    {
+        var journal = new RecordingJournal();
+        var options = Options.Create(new MuleControlPlaneAgentOptions { Identity = Identity() });
+
+        Assert.Throws<ArgumentNullException>(() => new MuleSchedulingControlPlaneObserver(null, options));
+        Assert.Throws<InvalidOperationException>(() => new MuleSchedulingControlPlaneObserver(journal, null));
+        Assert.Throws<InvalidOperationException>(() => new MuleSchedulingControlPlaneObserver(
+            journal, Options.Create(new MuleControlPlaneAgentOptions())));
+        var observer = new MuleSchedulingControlPlaneObserver(journal, options);
+        await Assert.ThrowsAsync<ArgumentNullException>(async () => await observer.OnEventAsync(null));
+        await Assert.ThrowsAsync<ArgumentNullException>(async () => await observer.OnEventAsync(
+            new(MuleSchedulingEventKind.ScheduleChanged, Now)));
+        await Assert.ThrowsAsync<ArgumentNullException>(async () => await observer.OnEventAsync(
+            new(MuleSchedulingEventKind.OccurrenceChanged, Now)));
+    }
+
+    [Fact]
+    public async Task ProjectionValidatesPayloadsCancellationAndUnknownContracts()
+    {
+        var projection = new MuleSchedulingControlPlaneProjection();
+        var identity = Identity();
+        Assert.Throws<ArgumentNullException>(() => projection.ProjectAsync(null));
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        Assert.Throws<OperationCanceledException>(() => projection.ProjectAsync(
+            Envelope(identity, 1, MuleSchedulingControlPlaneContracts.ScheduleChanged, SchedulePayload(Schedule())),
+            cancelled.Token));
+
+        foreach (var type in new[]
+                 {
+                     MuleSchedulingControlPlaneContracts.ScheduleChanged,
+                     MuleSchedulingControlPlaneContracts.ScheduleDeleted,
+                     MuleSchedulingControlPlaneContracts.OccurrenceChanged
+                 })
+        {
+            var envelope = Envelope(identity, 1, type, new { }) with
+            {
+                Payload = JsonSerializer.SerializeToUtf8Bytes<object>(null, Json)
+            };
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await projection.ProjectAsync(envelope));
+        }
+
+        var unknown = ContractType.From("mule.scheduling.unknown.v1");
+        Assert.False(projection.CanProject(unknown));
+        await projection.ProjectAsync(Envelope(identity, 1, unknown, new { value = 1 }));
+    }
+
+    [Fact]
+    public async Task ProjectionQueriesApplyEveryIdentitySearchAndStatusFilter()
+    {
+        var projection = new MuleSchedulingControlPlaneProjection();
+        var identity = Identity();
+        var otherIdentity = Identity() with
+        {
+            ServiceId = ServiceId.From("payments"),
+            Environment = EnvironmentId.From("prod")
+        };
+        var schedule = Schedule();
+        var occurrence = Occurrence(schedule.Id);
+        occurrence.ActionId = Ulid.NewUlid();
+        await projection.ProjectAsync(Envelope(
+            identity, 1, MuleSchedulingControlPlaneContracts.ScheduleChanged, SchedulePayload(schedule)));
+        await projection.ProjectAsync(Envelope(
+            identity, 2, MuleSchedulingControlPlaneContracts.OccurrenceChanged, OccurrencePayload(occurrence)));
+        var sequence = 3L;
+        foreach (var status in new[]
+                 {
+                     MuleTaskOccurrenceStatus.Claimed,
+                     MuleTaskOccurrenceStatus.Enqueued,
+                     MuleTaskOccurrenceStatus.Running,
+                     MuleTaskOccurrenceStatus.Failed,
+                     MuleTaskOccurrenceStatus.Faulted,
+                     MuleTaskOccurrenceStatus.Completed
+                 })
+        {
+            var statusOccurrence = Occurrence(schedule.Id);
+            statusOccurrence.Id = Ulid.NewUlid();
+            statusOccurrence.Name = MuleTaskName.From($"invoice.status.{status.ToString().ToLowerInvariant()}");
+            statusOccurrence.Status = status;
+            await projection.ProjectAsync(Envelope(
+                identity, sequence++, MuleSchedulingControlPlaneContracts.OccurrenceChanged,
+                OccurrencePayload(statusOccurrence)));
+        }
+        var oldOccurrence = Occurrence(schedule.Id);
+        oldOccurrence.Id = Ulid.NewUlid();
+        oldOccurrence.Name = MuleTaskName.From("invoice.old");
+        oldOccurrence.CreatedOnUtc = Now.AddDays(-10);
+        oldOccurrence.UpdatedOnUtc = Now.AddDays(-10);
+        await projection.ProjectAsync(Envelope(
+            identity, sequence++, MuleSchedulingControlPlaneContracts.OccurrenceChanged,
+            OccurrencePayload(oldOccurrence)));
+        var otherSchedule = Schedule();
+        otherSchedule.Id = Ulid.NewUlid();
+        otherSchedule.Name = MuleTaskName.From("payments.cleanup");
+        otherSchedule.TaskKey = MuleTaskKey.From("payments.cleanup.v1");
+        otherSchedule.Lane = "maintenance";
+        otherSchedule.Status = MuleScheduleStatus.Paused;
+        await projection.ProjectAsync(Envelope(
+            otherIdentity, 1, MuleSchedulingControlPlaneContracts.ScheduleChanged, SchedulePayload(otherSchedule)));
+        var sameAgentSchedule = Schedule();
+        sameAgentSchedule.Id = Ulid.NewUlid();
+        sameAgentSchedule.Name = MuleTaskName.From("invoice.daily");
+        sameAgentSchedule.TaskKey = MuleTaskKey.From("billing.daily.v1");
+        await projection.ProjectAsync(Envelope(
+            identity, 20, MuleSchedulingControlPlaneContracts.ScheduleChanged, SchedulePayload(sameAgentSchedule)));
+
+        Assert.Equal(2, (await projection.GetSchedulesAsync(serviceId: identity.ServiceId)).Count);
+        Assert.Equal(2, (await projection.GetSchedulesAsync(environment: identity.Environment)).Count);
+        Assert.Empty(await projection.GetSchedulesAsync(serviceId: ServiceId.From("missing")));
+        Assert.Single(await projection.GetSchedulesAsync(search: "billing.invoice.v1"));
+        Assert.Equal(2, (await projection.GetSchedulesAsync(search: "billing")).Count);
+        Assert.Empty(await projection.GetSchedulesAsync(search: "missing"));
+        Assert.Single(await projection.GetOccurrencesAsync(Now.AddMinutes(-1), search: occurrence.Name.Value));
+        Assert.Equal(7, (await projection.GetOccurrencesAsync(Now.AddMinutes(-1), search: occurrence.TaskKey.Value)).Count);
+        Assert.Single(await projection.GetOccurrencesAsync(Now.AddMinutes(-1), search: occurrence.ActionId!.Value.ToString()));
+        Assert.Empty(await projection.GetOccurrencesAsync(Now.AddMinutes(1)));
+
+        var dashboard = await projection.GetDashboardAsync(Now.AddMinutes(-1));
+        Assert.Equal(2, dashboard.ActiveSchedules);
+        Assert.Equal(1, dashboard.PausedSchedules);
+        Assert.Equal(2, dashboard.PendingOccurrences);
+        Assert.Equal(2, dashboard.RunningOccurrences);
+        Assert.Equal(2, dashboard.FailedOccurrences);
+        Assert.Equal(1, dashboard.CompletedOccurrences);
+
+        var staleOccurrence = Occurrence(schedule.Id);
+        staleOccurrence.Id = occurrence.Id;
+        staleOccurrence.Status = MuleTaskOccurrenceStatus.Completed;
+        await projection.ProjectAsync(Envelope(
+            identity, 1, MuleSchedulingControlPlaneContracts.OccurrenceChanged,
+            OccurrencePayload(staleOccurrence)));
+        var renamed = Schedule();
+        renamed.Id = schedule.Id;
+        renamed.Name = MuleTaskName.From("invoice.renamed");
+        await projection.ProjectAsync(Envelope(
+            identity, 30, MuleSchedulingControlPlaneContracts.ScheduleChanged, SchedulePayload(renamed)));
+        await projection.ProjectAsync(Envelope(
+            identity, 21, MuleSchedulingControlPlaneContracts.ScheduleDeleted,
+            new MuleSchedulingScheduleCommand("invoice.daily")));
+        Assert.DoesNotContain(await projection.GetSchedulesAsync(), item => item.Schedule.Name == "invoice.daily");
     }
 
     private static ControlPlaneCommandEnvelope Command(ContractType type, string name) => new()

@@ -92,7 +92,7 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         lock (_gate)
         {
             if (!_scheduleNames.TryGetValue(name, out var id)) return ValueTask.FromResult(false);
-            if (_occurrences.Values.Any(x => x.ScheduleId == id && IsActive(x.Status)))
+            if (_occurrences.Values.Any(x => MuleSchedulingEligibility.IsActiveForSchedule(x, id)))
                 throw new InvalidOperationException($"Schedule '{name}' has active occurrences and cannot be deleted.");
             _scheduleNames.Remove(name);
             _schedules.Remove(id);
@@ -111,9 +111,7 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         lock (_gate)
         {
             var due = _schedules.Values
-                .Where(x => x.Status == MuleScheduleStatus.Active
-                            && x.NextOccurrenceOnUtc <= now
-                            && (x.ClaimToken == null || x.ClaimExpiresOnUtc <= now))
+                .Where(x => MuleSchedulingEligibility.CanClaimSchedule(x, now))
                 .OrderBy(x => x.NextOccurrenceOnUtc)
                 .Take(Math.Max(1, batchSize))
                 .ToArray();
@@ -134,9 +132,7 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         lock (_gate)
         {
             var value = _schedules.Values
-                .Where(x => x.Status == MuleScheduleStatus.Active
-                            && x.NextOccurrenceOnUtc != null
-                            && (x.ClaimToken == null || x.ClaimExpiresOnUtc <= now))
+                .Where(x => MuleSchedulingEligibility.CanDiscoverSchedule(x, now))
                 .OrderBy(x => x.NextOccurrenceOnUtc)
                 .Select(x => x.NextOccurrenceOnUtc)
                 .FirstOrDefault();
@@ -150,8 +146,7 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         lock (_gate)
         {
             var value = _occurrences.Values
-                .Where(x => x.Status == MuleTaskOccurrenceStatus.Pending
-                            || x.Status == MuleTaskOccurrenceStatus.Claimed && x.ClaimExpiresOnUtc <= now)
+                .Where(x => MuleSchedulingEligibility.CanRecoverOccurrence(x, now))
                 .OrderBy(x => x.NotBeforeUtc)
                 .Select(x => (DateTimeOffset?)x.NotBeforeUtc)
                 .FirstOrDefault();
@@ -171,7 +166,8 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            if (!_schedules.TryGetValue(scheduleId, out var schedule) || schedule.ClaimToken != claimToken)
+            if (!_schedules.TryGetValue(scheduleId, out var schedule)
+                || !MuleSchedulingEligibility.MatchesClaim(schedule, claimToken))
                 return ValueTask.FromResult(false);
             schedule.NextOccurrenceOnUtc = nextOccurrenceOnUtc;
             schedule.Occurrences += generatedOccurrences;
@@ -196,9 +192,7 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         lock (_gate)
         {
             var candidates = _occurrences.Values
-                .Where(x => x.NotBeforeUtc <= now
-                            && (x.Status == MuleTaskOccurrenceStatus.Pending
-                                || x.Status == MuleTaskOccurrenceStatus.Claimed && x.ClaimExpiresOnUtc <= now))
+                .Where(x => MuleSchedulingEligibility.CanClaimOccurrence(x, now))
                 .OrderBy(x => x.NotBeforeUtc)
                 .ThenBy(x => x.Id)
                 .ToArray();
@@ -225,7 +219,7 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
                 return !_occurrences.Values.Any(other =>
                     other.Id != candidate.Id
                     && other.ScheduleId == candidate.ScheduleId
-                    && IsActive(other.Status)
+                    && MuleSchedulingEligibility.IsActive(other.Status)
                     && (other.ScheduledOnUtc < candidate.ScheduledOnUtc
                         || other.ScheduledOnUtc == candidate.ScheduledOnUtc && other.Id.CompareTo(candidate.Id) < 0));
             }
@@ -242,7 +236,8 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            if (!_occurrences.TryGetValue(occurrenceId, out var occurrence) || occurrence.ClaimToken != claimToken)
+            if (!_occurrences.TryGetValue(occurrenceId, out var occurrence)
+                || !MuleSchedulingEligibility.MatchesClaim(occurrence, claimToken))
                 return ValueTask.FromResult(false);
             occurrence.ActionId = actionId;
             if (occurrence.Status == MuleTaskOccurrenceStatus.Claimed)
@@ -267,7 +262,8 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            if (!_occurrences.TryGetValue(occurrenceId, out var occurrence) || occurrence.ClaimToken != claimToken)
+            if (!_occurrences.TryGetValue(occurrenceId, out var occurrence)
+                || !MuleSchedulingEligibility.MatchesClaim(occurrence, claimToken))
                 return ValueTask.FromResult(false);
             occurrence.Status = MuleTaskOccurrenceStatus.Pending;
             occurrence.NotBeforeUtc = notBeforeUtc;
@@ -289,7 +285,7 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         CancellationToken cancellationToken = default)
         => UpdateOccurrenceAsync(occurrenceId, value =>
         {
-            if (!IsActive(value.Status)) return false;
+            if (!MuleSchedulingEligibility.IsActive(value.Status)) return false;
             value.ActionId = actionId;
             value.Status = MuleTaskOccurrenceStatus.Running;
             return true;
@@ -303,7 +299,7 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         CancellationToken cancellationToken = default)
         => UpdateOccurrenceAsync(occurrenceId, value =>
         {
-            if (!IsActive(value.Status)) return false;
+            if (!MuleSchedulingEligibility.IsActive(value.Status)) return false;
             value.ActionId = actionId;
             value.Status = MuleTaskOccurrenceStatus.Enqueued;
             value.LastError = error;
@@ -313,7 +309,7 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
     public ValueTask MarkOccurrenceCompletedAsync(Ulid occurrenceId, DateTimeOffset now, CancellationToken cancellationToken = default)
         => UpdateOccurrenceAsync(occurrenceId, value =>
         {
-            if (!IsActive(value.Status)) return false;
+            if (!MuleSchedulingEligibility.IsActive(value.Status)) return false;
             value.Status = MuleTaskOccurrenceStatus.Completed;
             return true;
         }, now, now, cancellationToken);
@@ -321,7 +317,7 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
     public ValueTask MarkOccurrenceFailedAsync(Ulid occurrenceId, string error, DateTimeOffset now, CancellationToken cancellationToken = default)
         => UpdateOccurrenceAsync(occurrenceId, value =>
         {
-            if (!IsActive(value.Status)) return false;
+            if (!MuleSchedulingEligibility.IsActive(value.Status)) return false;
             value.Status = MuleTaskOccurrenceStatus.Failed;
             value.LastError = error;
             return true;
@@ -331,7 +327,8 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
-            return ValueTask.FromResult(_occurrences.Values.Any(x => x.ScheduleId == scheduleId && IsActive(x.Status)));
+            return ValueTask.FromResult(_occurrences.Values.Any(x =>
+                MuleSchedulingEligibility.IsActiveForSchedule(x, scheduleId)));
     }
 
     public ValueTask<int> CleanOccurrencesAsync(DateTimeOffset olderThanUtc, int batchSize, CancellationToken cancellationToken = default)
@@ -340,7 +337,7 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
         lock (_gate)
         {
             var ids = _occurrences.Values
-                .Where(x => !IsActive(x.Status) && x.UpdatedOnUtc < olderThanUtc)
+                .Where(x => !MuleSchedulingEligibility.IsActive(x.Status) && x.UpdatedOnUtc < olderThanUtc)
                 .OrderBy(x => x.UpdatedOnUtc)
                 .Take(Math.Max(1, batchSize))
                 .Select(x => x.Id)
@@ -372,13 +369,6 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
             return ValueTask.CompletedTask;
         }
     }
-
-    private static bool IsActive(MuleTaskOccurrenceStatus status)
-        => status is MuleTaskOccurrenceStatus.Pending
-            or MuleTaskOccurrenceStatus.Claimed
-            or MuleTaskOccurrenceStatus.Materializing
-            or MuleTaskOccurrenceStatus.Enqueued
-            or MuleTaskOccurrenceStatus.Running;
 
     private static MuleSchedule Clone(MuleSchedule value) => new()
     {

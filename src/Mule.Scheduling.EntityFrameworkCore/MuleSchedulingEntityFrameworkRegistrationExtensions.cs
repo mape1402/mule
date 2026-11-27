@@ -50,8 +50,8 @@ public static class MuleSchedulingEntityFrameworkRegistrationExtensions
     {
         if (descriptor.ImplementationInstance is DbContextOptions<TDbContext> instance) return instance;
         if (descriptor.ImplementationFactory != null) return (DbContextOptions<TDbContext>)descriptor.ImplementationFactory(provider);
-        if (descriptor.ImplementationType != null)
-            return (DbContextOptions<TDbContext>)ActivatorUtilities.CreateInstance(provider, descriptor.ImplementationType);
-        throw new InvalidOperationException($"Unable to resolve DbContextOptions for '{typeof(TDbContext).Name}'.");
+        return (DbContextOptions<TDbContext>)ActivatorUtilities.CreateInstance(
+            provider,
+            descriptor.ImplementationType!);
     }
 }

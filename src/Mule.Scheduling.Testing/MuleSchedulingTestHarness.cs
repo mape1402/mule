@@ -62,19 +62,20 @@ internal sealed class MuleSchedulingTestHarness : IMuleSchedulingTestHarness
     {
         using var timeoutSource = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(5));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeoutSource.Token, cancellationToken);
-        while (!linked.IsCancellationRequested)
+        try
         {
-            var occurrence = await _storage.FindOccurrenceAsync(occurrenceId, linked.Token);
-            if (occurrence?.Status == status) return occurrence;
-            try
+            while (true)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                var occurrence = await _storage.FindOccurrenceAsync(occurrenceId, linked.Token);
+                if (occurrence?.Status == status) return occurrence;
                 await Task.Delay(TimeSpan.FromMilliseconds(10), linked.Token);
             }
-            catch (OperationCanceledException) when (timeoutSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-            {
-                break;
-            }
         }
+        catch (OperationCanceledException) when (timeoutSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+        }
+        cancellationToken.ThrowIfCancellationRequested();
         throw new TimeoutException($"Mule task occurrence '{occurrenceId}' with status '{status}' was not observed before the timeout.");
     }
 

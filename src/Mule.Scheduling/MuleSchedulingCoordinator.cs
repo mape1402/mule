@@ -20,7 +20,9 @@ internal sealed class MuleSchedulingCoordinator
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _settings = settings?.Value ?? throw new ArgumentNullException(nameof(settings));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-        _observers = observers?.ToArray() ?? Array.Empty<IMuleSchedulingObserver>();
+        _observers = observers is null
+            ? Array.Empty<IMuleSchedulingObserver>()
+            : observers.ToArray();
     }
 
     public async Task RegisterDefaultsAsync(CancellationToken cancellationToken)
@@ -226,11 +228,17 @@ internal sealed class MuleSchedulingCoordinator
         var minimum = now.Subtract(schedule.MaxMisfireLookback);
         var times = new List<DateTimeOffset>();
         var cursor = due;
+        if (cursor < minimum)
+        {
+            var bounded = MuleCronSchedule.GetNext(schedule.Name, options, minimum.AddTicks(-1));
+            if (bounded == null) return times;
+            cursor = bounded.Value;
+        }
         while (cursor <= now && times.Count < schedule.MaxCatchUpOccurrences)
         {
             if (cursor >= minimum) times.Add(cursor);
             var next = MuleCronSchedule.GetNext(schedule.Name, options, cursor);
-            if (next == null || next <= cursor) break;
+            if (next == null) break;
             cursor = next.Value;
         }
         return times;

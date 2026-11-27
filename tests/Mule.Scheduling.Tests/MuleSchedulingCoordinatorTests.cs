@@ -1,10 +1,12 @@
 namespace Mule.Scheduling.Tests;
 
+using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Mule.Configuration;
 using Mule.Scheduling;
+using NSubstitute;
 
 public sealed class MuleSchedulingCoordinatorTests
 {
@@ -26,6 +28,20 @@ public sealed class MuleSchedulingCoordinatorTests
         provider.GetRequiredService<MutableTimeProvider>().Now = schedule.NextOccurrenceOnUtc!.Value;
         Assert.Equal(1, await coordinator.GenerateDueOccurrencesAsync(default));
         Assert.NotNull(await storage.GetNextOccurrenceOnUtcAsync(provider.GetRequiredService<MutableTimeProvider>().Now));
+    }
+
+    [Fact]
+    public async Task DefaultRequestSchedulesSerializeTheirRequestSnapshot()
+    {
+        var request = new CoordinatorRequest("tenant-42");
+        await using var provider = BuildProvider(scheduling => scheduling.AddTask<RequestTask, CoordinatorRequest>(
+            MuleTaskName.From("request.registered"), request, options => options.Cron = "* * * * *"));
+
+        await provider.GetRequiredService<MuleSchedulingCoordinator>().RegisterDefaultsAsync(default);
+
+        var stored = await provider.GetRequiredService<IMuleSchedulingStorage>()
+            .FindScheduleAsync(MuleTaskName.From("request.registered"));
+        Assert.Contains("tenant-42", stored!.Request, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -83,7 +99,9 @@ public sealed class MuleSchedulingCoordinatorTests
         Assert.Equal(2, await provider.GetRequiredService<MuleSchedulingCoordinator>()
             .MaterializePendingOccurrencesAsync(default));
 
-        Assert.Equal(2, Assert.Single(client.Batches).Count);
+        var batch = Assert.Single(client.Batches);
+        Assert.Equal(2, batch.Count);
+        foreach (var intent in batch) intent.Configure(new EnqueueOptions());
         Assert.All(new[] { await storage.FindOccurrenceAsync(first.Id), await storage.FindOccurrenceAsync(second.Id) }, occurrence =>
         {
             Assert.Equal(MuleTaskOccurrenceStatus.Enqueued, occurrence.Status);
@@ -92,10 +110,68 @@ public sealed class MuleSchedulingCoordinatorTests
     }
 
     [Fact]
+    public async Task MaterializationTransfersOccurrenceMetadataAndEmptyQueueReturnsZero()
+    {
+        var client = new RecordingClient();
+        await using var provider = BuildProvider(
+            scheduling => scheduling.Configure(settings =>
+            {
+                settings.LockTimeout = TimeSpan.Zero;
+                settings.MaterializationRetryDelay = TimeSpan.Zero;
+            }),
+            client);
+        var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
+        var occurrence = CreateOccurrence("metadata");
+        occurrence.Lane = "billing";
+        occurrence.CorrelationId = "trace-42";
+        occurrence.Metadata = "{\"tenant\":\"42\"}";
+        await storage.AddOccurrenceAsync(occurrence);
+        var nullMetadata = CreateOccurrence("null-metadata");
+        nullMetadata.Metadata = "null";
+        await storage.AddOccurrenceAsync(nullMetadata);
+        var coordinator = provider.GetRequiredService<MuleSchedulingCoordinator>();
+
+        Assert.Equal(2, await coordinator.MaterializePendingOccurrencesAsync(default));
+        Assert.Equal(0, await coordinator.MaterializePendingOccurrencesAsync(default));
+        var intents = Assert.Single(client.Batches).ToArray();
+        var configured = intents.Select(intent =>
+        {
+            var options = new EnqueueOptions();
+            intent.Configure(options);
+            return options;
+        }).ToArray();
+        var options = Assert.Single(configured, value => value.Metadata.ContainsKey("tenant"));
+        Assert.Equal("billing", options.Lane);
+        Assert.Equal("trace-42", options.CorrelationId);
+        Assert.Equal("42", options.Metadata["tenant"]);
+    }
+
+    [Fact]
+    public async Task CleanupUsesConfiguredFallbacksAndNextDueChoosesEarliestItem()
+    {
+        await using var provider = BuildProvider(scheduling => scheduling.Configure(settings =>
+        {
+            settings.CompletedOccurrenceRetention = TimeSpan.Zero;
+            settings.CleanupBatchSize = 0;
+        }));
+        var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
+        var occurrence = await storage.AddOccurrenceAsync(CreateOccurrence("cleanup"));
+        await storage.MarkOccurrenceCompletedAsync(occurrence.Id, Now.AddDays(-31));
+        await storage.UpsertScheduleAsync(CreateDueSchedule("next", MuleMisfirePolicy.RunOnce));
+        var coordinator = provider.GetRequiredService<MuleSchedulingCoordinator>();
+
+        Assert.Equal(Now.AddMinutes(-5), await coordinator.GetNextDueOnUtcAsync(default));
+        Assert.Equal(1, await coordinator.CleanupAsync(default));
+        Assert.Null(await storage.FindOccurrenceAsync(occurrence.Id));
+    }
+
+    [Fact]
     public async Task FailedBatchIsReleasedForAConfiguredRetry()
     {
         var client = new RecordingClient { Failure = new InvalidOperationException("storage unavailable") };
-        await using var provider = BuildProvider(client: client);
+        await using var provider = BuildProvider(
+            scheduling => scheduling.Configure(settings => settings.MaterializationRetryDelay = TimeSpan.Zero),
+            client);
         var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
         var occurrence = await storage.AddOccurrenceAsync(CreateOccurrence("retry"));
 
@@ -107,6 +183,110 @@ public sealed class MuleSchedulingCoordinatorTests
         Assert.Equal(1, stored.MaterializationAttempts);
         Assert.Equal(Now.AddSeconds(5), stored.NotBeforeUtc);
         Assert.Contains("storage unavailable", stored.LastError);
+    }
+
+    [Fact]
+    public async Task CancellationDuringBatchMaterializationIsPropagatedWithoutRelease()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var client = new RecordingClient { CancelOnEnqueue = cancellation };
+        await using var provider = BuildProvider(client: client);
+        var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
+        var occurrence = await storage.AddOccurrenceAsync(CreateOccurrence("cancelled-batch"));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider
+            .GetRequiredService<MuleSchedulingCoordinator>()
+            .MaterializePendingOccurrencesAsync(cancellation.Token));
+
+        Assert.Equal(MuleTaskOccurrenceStatus.Claimed, (await storage.FindOccurrenceAsync(occurrence.Id)).Status);
+    }
+
+    [Fact]
+    public async Task SkipOverlapCreatesATerminalOccurrenceWhenEarlierWorkIsActive()
+    {
+        await using var provider = BuildProvider();
+        var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
+        var schedule = CreateDueSchedule("skip-overlap", MuleMisfirePolicy.RunOnce);
+        schedule.Overlap = MuleOverlapPolicy.Skip;
+        schedule = await storage.UpsertScheduleAsync(schedule);
+        var active = CreateOccurrence("skip-overlap-active");
+        active.ScheduleId = schedule.Id;
+        await storage.AddOccurrenceAsync(active);
+        var due = schedule.NextOccurrenceOnUtc!.Value;
+
+        Assert.Equal(1, await provider.GetRequiredService<MuleSchedulingCoordinator>()
+            .GenerateDueOccurrencesAsync(default));
+
+        var generated = CreateOccurrence($"{schedule.Name.Value}:{due.UtcTicks}");
+        generated.ScheduleId = schedule.Id;
+        generated = await storage.AddOccurrenceAsync(generated);
+        Assert.Equal(MuleTaskOccurrenceStatus.Skipped, generated.Status);
+        Assert.Equal(Now, generated.CompletedOnUtc);
+    }
+
+    [Fact]
+    public async Task CatchUpHonorsLookbackAndStopsAtScheduleEnd()
+    {
+        await using var provider = BuildProvider();
+        var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
+        var outsideLookback = CreateDueSchedule("outside-lookback", MuleMisfirePolicy.CatchUp);
+        outsideLookback.NextOccurrenceOnUtc = Now.AddDays(-10);
+        outsideLookback.MaxMisfireLookback = TimeSpan.FromDays(1);
+        outsideLookback.MaxCatchUpOccurrences = 1;
+        await storage.UpsertScheduleAsync(outsideLookback);
+        var ending = CreateDueSchedule("ending-catchup", MuleMisfirePolicy.CatchUp);
+        ending.EndsOnUtc = ending.NextOccurrenceOnUtc;
+        await storage.UpsertScheduleAsync(ending);
+        var exhausted = CreateDueSchedule("exhausted-lookback", MuleMisfirePolicy.CatchUp);
+        exhausted.NextOccurrenceOnUtc = Now.AddDays(-10);
+        exhausted.MaxMisfireLookback = TimeSpan.FromDays(1);
+        exhausted.EndsOnUtc = Now.AddDays(-2);
+        await storage.UpsertScheduleAsync(exhausted);
+
+        Assert.Equal(2, await provider.GetRequiredService<MuleSchedulingCoordinator>()
+            .GenerateDueOccurrencesAsync(default));
+    }
+
+    [Fact]
+    public async Task GeneratorDefensivelyIgnoresSchedulesWithoutDueTimeOrLease()
+    {
+        await using var provider = BuildProvider();
+        var coordinator = provider.GetRequiredService<MuleSchedulingCoordinator>();
+        var storage = Substitute.For<IMuleSchedulingStorage>();
+        var method = typeof(MuleSchedulingCoordinator).GetMethod(
+            "GenerateAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var withoutDue = CreateDueSchedule("without-due", MuleMisfirePolicy.RunOnce);
+        withoutDue.NextOccurrenceOnUtc = null;
+        withoutDue.ClaimToken = Ulid.NewUlid();
+        var withoutLease = CreateDueSchedule("without-lease", MuleMisfirePolicy.RunOnce);
+
+        var first = (Task<int>)method.Invoke(coordinator, [storage, withoutDue, Now, default(CancellationToken)])!;
+        var second = (Task<int>)method.Invoke(coordinator, [storage, withoutLease, Now, default(CancellationToken)])!;
+
+        Assert.Equal(0, await first);
+        Assert.Equal(0, await second);
+    }
+
+    [Fact]
+    public async Task InternalActionPropagatesCooperativeTaskCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await using var provider = BuildProvider(
+            includeCancellationTask: true,
+            cancellationSource: cancellation);
+        var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
+        var occurrence = await storage.AddOccurrenceAsync(CreateOccurrence("cooperative-cancel", CancellationTask.Key));
+        var action = CreateDurableAction(Ulid.NewUlid());
+        var context = new MuleActionContext<MuleScheduledTaskInvocation>(
+            action,
+            provider,
+            new(occurrence.Id, occurrence.Name.Value, occurrence.TaskKey.Value, null, occurrence.ScheduledOnUtc));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await ActivatorUtilities.CreateInstance<MuleScheduledTaskAction>(provider)
+                .ExecuteAsync(context, cancellation.Token));
+
+        Assert.Equal(MuleTaskOccurrenceStatus.Running, (await storage.FindOccurrenceAsync(occurrence.Id)).Status);
     }
 
     [Fact]
@@ -174,13 +354,16 @@ public sealed class MuleSchedulingCoordinatorTests
         Action<IMuleSchedulingBuilder> configure = null,
         RecordingClient client = null,
         ExecutionSink sink = null,
-        bool includeFailingTask = false)
+        bool includeFailingTask = false,
+        bool includeCancellationTask = false,
+        CancellationTokenSource cancellationSource = null)
     {
         var services = new ServiceCollection();
         var clock = new MutableTimeProvider { Now = Now };
         services.AddSingleton(clock);
         services.AddSingleton<TimeProvider>(clock);
         services.AddSingleton(sink ?? new ExecutionSink());
+        if (cancellationSource != null) services.AddSingleton(cancellationSource);
         services.AddMule(mule =>
         {
             mule.Configure(settings => settings.MaxAttempts = 3);
@@ -188,6 +371,7 @@ public sealed class MuleSchedulingCoordinatorTests
             {
                 scheduling.AddTask<SuccessfulTask>();
                 if (includeFailingTask) scheduling.AddTask<FailingTask>();
+                if (includeCancellationTask) scheduling.AddTask<CancellationTask>();
                 configure?.Invoke(scheduling);
             });
         });
@@ -236,6 +420,7 @@ public sealed class MuleSchedulingCoordinatorTests
     {
         public List<IReadOnlyCollection<MuleIntent>> Batches { get; } = [];
         public Exception Failure { get; init; }
+        public CancellationTokenSource CancelOnEnqueue { get; init; }
 
         public ValueTask<Ulid> EnqueueAsync<TPayload>(ActionKey key, TPayload payload, CancellationToken cancellationToken = default)
             => ValueTask.FromResult(Ulid.NewUlid());
@@ -247,6 +432,11 @@ public sealed class MuleSchedulingCoordinatorTests
         {
             var batch = intents.ToArray();
             Batches.Add(batch);
+            if (CancelOnEnqueue != null)
+            {
+                CancelOnEnqueue.Cancel();
+                throw new OperationCanceledException(CancelOnEnqueue.Token);
+            }
             if (Failure != null) throw Failure;
             return ValueTask.FromResult<IReadOnlyCollection<Ulid>>(batch.Select(_ => Ulid.NewUlid()).ToArray());
         }
@@ -262,11 +452,30 @@ public sealed class MuleSchedulingCoordinatorTests
         }
     }
 
+    private sealed record CoordinatorRequest(string Tenant);
+
+    private sealed class RequestTask : IMuleTask<CoordinatorRequest>
+    {
+        public static MuleTaskKey Key => MuleTaskKey.From("tests.coordinator-request.v1");
+        public ValueTask ExecuteAsync(MuleTaskContext<CoordinatorRequest> context, CancellationToken cancellationToken)
+            => ValueTask.CompletedTask;
+    }
+
     private sealed class FailingTask : IMuleTask
     {
         public static MuleTaskKey Key => MuleTaskKey.From("tests.coordinator-failure.v1");
         public ValueTask ExecuteAsync(MuleTaskContext context, CancellationToken cancellationToken)
             => throw new InvalidOperationException("expected failure");
+    }
+
+    private sealed class CancellationTask(CancellationTokenSource source) : IMuleTask
+    {
+        public static MuleTaskKey Key => MuleTaskKey.From("tests.coordinator-cancellation.v1");
+        public ValueTask ExecuteAsync(MuleTaskContext context, CancellationToken cancellationToken)
+        {
+            source.Cancel();
+            throw new OperationCanceledException(cancellationToken);
+        }
     }
 
     private sealed class ExecutionSink

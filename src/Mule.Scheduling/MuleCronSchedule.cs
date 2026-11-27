@@ -12,7 +12,8 @@ internal static class MuleCronSchedule
         var timeZone = TimeZoneInfo.FindSystemTimeZoneById(options.TimeZone);
         var start = options.StartsOnUtc is { } starts && starts > fromUtc ? starts : fromUtc;
         var next = expression.GetNextOccurrence(start, timeZone, inclusive: false);
-        if (next == null || options.EndsOnUtc is { } ends && next > ends) return null;
+        if (next == null) return null;
+        if (options.EndsOnUtc is { } ends && next.Value > ends) return null;
         if (options.MaxJitter <= TimeSpan.Zero) return next;
         var jitter = DeterministicJitter(name, next.Value, options.MaxJitter);
         var jittered = next.Value.Add(jitter);

@@ -104,6 +104,44 @@ public sealed class MuleTaskSchedulerTests
             .FindScheduleAsync(MuleTaskName.From("cleanup.disabled"));
         Assert.Equal(MuleScheduleStatus.Disabled, stored.Status);
         Assert.Null(stored.NextOccurrenceOnUtc);
+
+        var exhaustedName = MuleTaskName.From("cleanup.exhausted");
+        await provider.GetRequiredService<IMuleSchedulingStorage>().UpsertScheduleAsync(new MuleSchedule
+        {
+            Name = exhaustedName,
+            TaskKey = CleanupTask.Key,
+            Cron = "0 0 * * *",
+            MaxOccurrences = 1,
+            Occurrences = 1,
+            Status = MuleScheduleStatus.Active,
+            NextOccurrenceOnUtc = Now,
+            CreatedOnUtc = Now,
+            UpdatedOnUtc = Now
+        });
+        await scheduler.ScheduleAsync<CleanupTask>(exhaustedName, options =>
+        {
+            options.Cron = "0 0 * * *";
+            options.MaxOccurrences = 1;
+        });
+        var exhausted = await provider.GetRequiredService<IMuleSchedulingStorage>().FindScheduleAsync(exhaustedName);
+        Assert.Equal(MuleScheduleStatus.Completed, exhausted!.Status);
+        Assert.Null(exhausted.NextOccurrenceOnUtc);
+    }
+
+    [Fact]
+    public async Task NonRequestConfigureOverloadsCreateWork()
+    {
+        await using var provider = BuildProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var scheduler = scope.ServiceProvider.GetRequiredService<IMuleTaskScheduler>();
+
+        var enqueued = await scheduler.EnqueueAsync<CleanupTask>(
+            MuleTaskName.From("cleanup.configure"), options => options.Lane = "maintenance");
+        var scheduled = await scheduler.ScheduleAsync<CleanupTask>(
+            MuleTaskName.From("cleanup.schedule.configure"), options => options.Cron = "0 1 * * *");
+
+        Assert.NotEqual(Ulid.Empty, enqueued.OccurrenceId);
+        Assert.NotEqual(Ulid.Empty, scheduled.ScheduleId);
     }
 
     [Fact]
@@ -123,6 +161,27 @@ public sealed class MuleTaskSchedulerTests
             MuleTaskName.From("reports.null"),
             null,
             new MuleTaskEnqueueOptions()));
+        await Assert.ThrowsAsync<ArgumentNullException>(async () => await scheduler.ScheduleAsync<ReportTask, ReportRequest>(
+            MuleTaskName.From("reports.schedule-null"),
+            null,
+            new MuleTaskScheduleOptions { Cron = "0 0 * * *" }));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () => await scheduler.EnqueueAsync<CleanupTask>(
+            MuleTaskName.From("cleanup.version"),
+            new MuleTaskEnqueueOptions { RequestVersion = 0 }));
+        Assert.Throws<ArgumentNullException>(() => scheduler.EnqueueAsync<CleanupTask>(
+            MuleTaskName.From("cleanup.null-configure"), (Action<MuleTaskEnqueueOptions>)null));
+        Assert.Throws<ArgumentNullException>(() => scheduler.ScheduleAsync<CleanupTask>(
+            MuleTaskName.From("cleanup.null-schedule-configure"), (Action<MuleTaskScheduleOptions>)null));
+
+        var concrete = Assert.IsType<MuleTaskScheduler>(scheduler);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await concrete.ScheduleCoreAsync(
+            typeof(CleanupTask),
+            MuleTaskKey.From("tests.wrong-key.v1"),
+            MuleTaskName.From("cleanup.wrong-key"),
+            null,
+            new MuleTaskScheduleOptions { Cron = "0 0 * * *" },
+            MuleScheduleSource.Runtime,
+            default));
     }
 
     private static ServiceProvider BuildProvider()

@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Mule.Scheduling.Tests" />
+    <InternalsVisibleTo Include="Mule.Scheduling.Testing.Tests" />
     <InternalsVisibleTo Include="Mule.Scheduling.EntityFrameworkCore.Tests" />
     <InternalsVisibleTo Include="Mule.Scheduling.ControlPlane.Tests" />
     <InternalsVisibleTo Include="Mule.Scheduling.Testing" />
