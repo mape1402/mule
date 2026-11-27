@@ -1,6 +1,7 @@
 namespace Mule.Configuration;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Mule.Scheduling;
 
 public static class MuleSchedulingRegistrationExtensions
@@ -18,6 +19,9 @@ public static class MuleSchedulingRegistrationExtensions
             services.AddOptions<MuleSchedulingSettings>();
             configure(new MuleSchedulingBuilder(services, registry));
             services.AddSingleton(registry);
+            services.TryAddSingleton<MuleSchedulingSignal>();
+            services.TryAddSingleton<IMuleSchedulingStorage, InMemoryMuleSchedulingStorage>();
+            services.TryAddScoped<IMuleTaskScheduler, MuleTaskScheduler>();
         });
         return builder;
     }
