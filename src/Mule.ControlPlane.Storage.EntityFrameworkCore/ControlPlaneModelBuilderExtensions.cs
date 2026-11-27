@@ -55,6 +55,8 @@ public static class ControlPlaneModelBuilderExtensions
             entity.Property(x => x.ActionKey).HasMaxLength(256).IsRequired();
             entity.Property(x => x.Lane).HasMaxLength(128);
             entity.Property(x => x.CorrelationId).HasMaxLength(128);
+            entity.Property(x => x.Tenant).HasMaxLength(128);
+            entity.Property(x => x.Resource).HasMaxLength(128);
             entity.Property(x => x.ReplayOfActionId).HasConversion(nullableUlid).HasMaxLength(26);
             entity.Property(x => x.ReplayRootActionId).HasConversion(nullableUlid).HasMaxLength(26);
             entity.Property(x => x.ReplayActionId).HasConversion(nullableUlid).HasMaxLength(26);
@@ -65,6 +67,8 @@ public static class ControlPlaneModelBuilderExtensions
             entity.HasIndex(x => new { x.ServiceId, x.Environment, x.Status, x.UpdatedOnUtc });
             entity.HasIndex(x => new { x.ServiceId, x.Environment, x.Lane, x.Status });
             entity.HasIndex(x => new { x.ServiceId, x.Environment, x.ActionKey, x.Status });
+            entity.HasIndex(x => new { x.Tenant, x.Status, x.UpdatedOnUtc });
+            entity.HasIndex(x => new { x.Tenant, x.Resource, x.Status });
             entity.HasIndex(x => x.ReplayOfActionId);
             entity.HasIndex(x => x.ReplayRootActionId);
             entity.HasIndex(x => x.ReplayActionId);

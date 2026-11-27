@@ -22,6 +22,10 @@ public sealed class MuleSchedule
 
     public string Lane { get; set; } = MuleSettings.DefaultLane;
 
+    public TenantKey? Tenant { get; set; }
+
+    public ResourceKey? Resource { get; set; }
+
     public MuleMisfirePolicy Misfire { get; set; } = MuleMisfirePolicy.RunOnce;
 
     public MuleOverlapPolicy Overlap { get; set; } = MuleOverlapPolicy.Queue;

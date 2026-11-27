@@ -46,6 +46,8 @@ internal sealed class MuleScheduleManager : IMuleScheduleManager
             ScheduledOnUtc = now,
             NotBeforeUtc = now,
             Lane = schedule.Lane,
+            Tenant = schedule.Tenant,
+            Resource = schedule.Resource,
             Overlap = schedule.Overlap,
             CreatedOnUtc = now,
             UpdatedOnUtc = now
@@ -101,6 +103,8 @@ internal sealed class MuleScheduleManager : IMuleScheduleManager
         CronFormat = schedule.CronFormat,
         TimeZone = schedule.TimeZone,
         Lane = schedule.Lane,
+        Tenant = schedule.Tenant,
+        Resource = schedule.Resource,
         MaxCatchUpOccurrences = schedule.MaxCatchUpOccurrences,
         MaxMisfireLookback = schedule.MaxMisfireLookback,
         MaxJitter = schedule.MaxJitter,

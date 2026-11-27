@@ -13,6 +13,10 @@ public sealed record ControlPlaneActionQuery(
     ControlPlaneActionStatus? OperationalStatus = null)
 {
     public DateTimeOffset? SinceUtc { get; init; }
+
+    public TenantKey? Tenant { get; init; }
+
+    public ResourceKey? Resource { get; init; }
 }
 
 public sealed record ControlPlaneActionPage(
@@ -31,6 +35,8 @@ public sealed record ControlPlaneActionSummary
     public string Lane { get; init; }
     public string TraceId { get; init; }
     public string CorrelationId { get; init; }
+    public TenantKey? Tenant { get; init; }
+    public ResourceKey? Resource { get; init; }
     public Ulid? ReplayOfActionId { get; init; }
     public Ulid? ReplayRootActionId { get; init; }
     public Ulid? ReplayActionId { get; init; }

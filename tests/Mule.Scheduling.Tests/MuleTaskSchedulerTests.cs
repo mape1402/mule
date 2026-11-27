@@ -36,6 +36,8 @@ public sealed class MuleTaskSchedulerTests
         Assert.Equal("reports", occurrence.Lane);
         Assert.Equal("trace-100", occurrence.CorrelationId);
         Assert.Equal(2, occurrence.RequestVersion);
+        Assert.Equal(TenantKey.From("tenant:north"), occurrence.Tenant);
+        Assert.Equal(ResourceKey.From("reports"), occurrence.Resource);
         Assert.Equal(Now.AddMinutes(5), occurrence.NotBeforeUtc);
         Assert.Equal(request, JsonSerializer.Deserialize<ReportRequest>(occurrence.Request, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         Assert.Equal("100", JsonDocument.Parse(occurrence.Metadata).RootElement.GetProperty("tenant").GetString());
@@ -83,6 +85,8 @@ public sealed class MuleTaskSchedulerTests
         Assert.Equal(2, updated.Revision);
         Assert.Equal("0 3 * * *", schedule.Cron);
         Assert.Equal(MuleScheduleSource.Runtime, schedule.Source);
+        Assert.Equal(TenantKey.From("tenant:north"), schedule.Tenant);
+        Assert.Equal(ResourceKey.From("reports"), schedule.Resource);
         Assert.Contains(request.TenantId.ToString(), schedule.Request);
         Assert.True(schedule.NextOccurrenceOnUtc > Now);
     }
@@ -188,6 +192,7 @@ public sealed class MuleTaskSchedulerTests
     {
         var services = new ServiceCollection();
         services.AddSingleton<TimeProvider>(new FixedTimeProvider(Now));
+        services.AddSingleton<IMuleTaskOptionsFilter, RecordingTaskOptionsFilter>();
         services.AddMule(mule => mule.UseScheduling(scheduling => scheduling
             .AddTask<CleanupTask>()
             .AddTask<ReportTask, ReportRequest>()));
@@ -197,6 +202,23 @@ public sealed class MuleTaskSchedulerTests
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private sealed class RecordingTaskOptionsFilter : IMuleTaskOptionsFilter
+    {
+        public ValueTask ApplyAsync(MuleTaskEnqueueFilterContext context, CancellationToken cancellationToken)
+        {
+            context.Options.Tenant ??= TenantKey.From("tenant:north");
+            context.Options.Resource ??= ResourceKey.From("reports");
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask ApplyAsync(MuleTaskScheduleFilterContext context, CancellationToken cancellationToken)
+        {
+            context.Options.Tenant ??= TenantKey.From("tenant:north");
+            context.Options.Resource ??= ResourceKey.From("reports");
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class CleanupTask : IMuleTask
