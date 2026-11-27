@@ -21,7 +21,7 @@ internal sealed partial class RedisMuleStorage
         var schedule = request.ScheduleOnUtc is { } requested && requested > now ? requested : now;
         var result = (RedisResult[])await database.ScriptEvaluateAsync(
             RedisMuleScripts.ScheduleReplay,
-            RedisKeys(_keys.ReplayDue, _keys.ReplayByAction, _keys.ReplayBranches),
+            RedisKeys(_keys.ReplayDue, _keys.ReplayByAction, _keys.ReplayBranches, _keys.ActiveReplaySources),
             RedisValues(
                 _keys.Root,
                 request.RequestId.ToString(),
@@ -164,7 +164,8 @@ internal sealed partial class RedisMuleStorage
                 _keys.Pending,
                 _keys.BacklogByLane,
                 _keys.BacklogByActionKey,
-                _keys.ReplayDue),
+                _keys.ReplayDue,
+                _keys.ActiveReplaySources),
             RedisValues(
                 claim.LockToken.ToString(),
                 action.Id.ToString(),
@@ -181,7 +182,8 @@ internal sealed partial class RedisMuleStorage
                     ? string.Empty
                     : _keys.DedupeField(action.Key, action.DeduplicationKey),
                 RedisMuleActionCodec.Milliseconds(now),
-                Ulid.NewUlid().ToString()));
+                Ulid.NewUlid().ToString(),
+                _keys.Root));
         cancellationToken.ThrowIfCancellationRequested();
         if (result is 0 or 1)
             await _connection.AcknowledgeReplicationAsync(database, cancellationToken);

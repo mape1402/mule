@@ -18,7 +18,7 @@ internal sealed partial class RedisMuleStorage
 
         var result = (RedisResult[])await database.ScriptEvaluateAsync(
             RedisMuleScripts.CancelReplay,
-            RedisKeys(_keys.ReplayByAction, _keys.ReplayDue),
+            RedisKeys(_keys.ReplayByAction, _keys.ReplayDue, _keys.ActiveReplaySources),
             RedisValues(
                 actionId.ToString(),
                 _keys.Root,

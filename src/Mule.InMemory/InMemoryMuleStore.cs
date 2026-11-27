@@ -542,6 +542,50 @@ internal sealed class InMemoryMuleStore
         }
     }
 
+    public IReadOnlyCollection<MuleCleanupPartition> ReadCleanupPartitions()
+    {
+        lock (_gate)
+        {
+            return _actions
+                .Where(x => IsTerminal(x.Status))
+                .Select(x => new { Action = x, TerminalOnUtc = GetTerminalOnUtc(x) })
+                .Where(x => x.TerminalOnUtc != null)
+                .GroupBy(x => new { Lane = NormalizeLane(x.Action.Lane), x.Action.Status })
+                .Select(x => new MuleCleanupPartition(
+                    x.Key.Lane,
+                    x.Key.Status,
+                    x.Min(item => item.TerminalOnUtc).Value))
+                .ToArray();
+        }
+    }
+
+    public int Clean(MuleCleanupRequest request)
+    {
+        if (request == null)
+            throw new ArgumentNullException(nameof(request));
+
+        lock (_gate)
+        {
+            var lane = NormalizeLane(request.Lane);
+            var actions = _actions
+                .Where(x =>
+                    IsTerminal(x.Status) &&
+                    x.Status == request.Status &&
+                    string.Equals(NormalizeLane(x.Lane), lane, StringComparison.OrdinalIgnoreCase) &&
+                    GetTerminalOnUtc(x) is { } terminalOnUtc && terminalOnUtc <= request.OlderThanUtc &&
+                    !HasActiveReplay(x.Id))
+                .OrderBy(GetTerminalOnUtc)
+                .ThenBy(x => x.Id)
+                .Take(Math.Max(1, request.BatchSize))
+                .ToArray();
+
+            foreach (var action in actions)
+                _actions.Remove(action);
+
+            return actions.Length;
+        }
+    }
+
     public MuleDiagnosticsSnapshot GetSnapshot(TimeSpan lockTimeout, MuleRuntimeMetricsSnapshot runtime)
     {
         lock (_gate)
@@ -631,6 +675,20 @@ internal sealed class InMemoryMuleStore
             };
         }
     }
+
+    private bool HasActiveReplay(Ulid actionId)
+        => _replays.Any(x => x.SourceActionId == actionId && x.Status == MuleReplayStatus.Scheduled);
+
+    private static bool IsTerminal(DurableActionStatus status)
+        => status is DurableActionStatus.Completed or DurableActionStatus.Failed or DurableActionStatus.Cancelled;
+
+    private static DateTimeOffset? GetTerminalOnUtc(DurableAction action)
+        => action.TerminalOnUtc ?? action.Status switch
+        {
+            DurableActionStatus.Completed => action.CompletedOnUtc,
+            DurableActionStatus.Cancelled => action.CancelledOnUtc,
+            _ => null
+        };
 
     internal static DurableAction Clone(DurableAction action)
         => new()
