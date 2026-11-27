@@ -98,7 +98,7 @@ jobs:
 
           while IFS= read -r project; do
             framework="net8.0"
-            if [[ "$project" == *"Mule.ControlPlane.Web.Tests"* ]]; then
+            if [[ "$project" == *"ControlPlane.Web.Tests"* ]]; then
               framework="net10.0"
             fi
 
