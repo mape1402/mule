@@ -110,6 +110,7 @@ internal static class EntityFrameworkControlPlaneJournalMapper
         InstanceId = value.Agent.InstanceId.Value,
         ApplicationVersion = value.Agent.ApplicationVersion,
         Kind = (Mule.Lifecycle.MuleLifecycleEventKind)(int)value.Kind,
+        PayloadType = value.PayloadType.Value,
         ActionId = value.ActionId,
         ActionKey = value.ActionKey.Value,
         Lane = value.Lane,
@@ -133,7 +134,9 @@ internal static class EntityFrameworkControlPlaneJournalMapper
                 ApplicationVersion = value.ApplicationVersion
             },
             Kind = (ControlPlaneEventKind)(int)value.Kind,
-            PayloadType = ContractType.From($"mule.{value.Kind.ToString().ToLowerInvariant()}.v1"),
+            PayloadType = ContractType.From(string.IsNullOrWhiteSpace(value.PayloadType)
+                ? $"mule.{value.Kind.ToString().ToLowerInvariant()}.v1"
+                : value.PayloadType),
             Payload = value.Payload ?? Array.Empty<byte>(),
             OccurredOnUtc = value.OccurredOnUtc,
             ActionId = value.ActionId,

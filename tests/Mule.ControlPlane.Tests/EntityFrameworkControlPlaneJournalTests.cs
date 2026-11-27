@@ -161,6 +161,51 @@ public sealed class EntityFrameworkControlPlaneJournalTests
         Assert.Equal(0, replayPayload.RootElement.GetProperty("replaySequence").GetInt32());
     }
 
+    [Fact]
+    public async Task JournalPreservesExtensionPayloadTypesAndSupportsLegacyRows()
+    {
+        var databaseName = Guid.NewGuid().ToString();
+        await using var provider = CreateProvider(options => options.UseInMemoryDatabase(databaseName));
+        await using (var scope = provider.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<JournalDbContext>().Database.EnsureCreatedAsync();
+        var journal = provider.GetRequiredService<IControlPlaneJournal>();
+        var extensionType = ContractType.From("mule.scheduling.schedule.changed.v1");
+
+        await journal.AppendAsync(new ControlPlaneEventEnvelope
+        {
+            EventId = Ulid.NewUlid(),
+            Agent = Identity(),
+            Kind = ControlPlaneEventKind.Extension,
+            PayloadType = extensionType,
+            OccurredOnUtc = DateTimeOffset.UtcNow
+        });
+
+        var extension = Assert.Single(await journal.ReadPendingAsync(10));
+        Assert.Equal(extensionType, extension.PayloadType);
+
+        await journal.AcknowledgeAsync(new ControlPlaneEventAck { AcceptedEventIds = [extension.EventId] });
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<JournalDbContext>();
+            db.Add(new MuleLifecycleJournalEntry
+            {
+                EventId = Ulid.NewUlid(),
+                Sequence = DateTimeOffset.UtcNow.UtcTicks,
+                ServiceId = "billing",
+                Environment = "test",
+                InstanceId = "billing-1",
+                Kind = Mule.Lifecycle.MuleLifecycleEventKind.ActionCreated,
+                OccurredOnUtc = DateTimeOffset.UtcNow,
+                Payload = [],
+                Metadata = "{}"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var legacy = Assert.Single(await journal.ReadPendingAsync(10));
+        Assert.Equal(ContractType.From("mule.actioncreated.v1"), legacy.PayloadType);
+    }
+
     private static ServiceProvider CreateProvider(Action<DbContextOptionsBuilder> configure)
     {
         var services = new ServiceCollection();
