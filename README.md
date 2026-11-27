@@ -27,6 +27,11 @@ dotnet add package Mule.DurableActions.CrowCast
 dotnet add package CrowCast.Akka
 dotnet add package Mule.DurableActions.Testing
 
+# Durable task scheduling is optional.
+dotnet add package Mule.DurableActions.Scheduling
+dotnet add package Mule.DurableActions.Scheduling.EntityFrameworkCore
+dotnet add package Mule.DurableActions.Scheduling.Testing
+
 # Control Plane packages are optional and composable.
 dotnet add package Mule.DurableActions.ControlPlane.Agent
 dotnet add package Mule.DurableActions.ControlPlane.Server
@@ -34,6 +39,8 @@ dotnet add package Mule.DurableActions.ControlPlane.Storage.EntityFrameworkCore
 dotnet add package Mule.DurableActions.ControlPlane.Transport.Local
 dotnet add package Mule.DurableActions.ControlPlane.Transport.Grpc
 dotnet add package Mule.DurableActions.ControlPlane.Web
+dotnet add package Mule.DurableActions.Scheduling.ControlPlane
+dotnet add package Mule.DurableActions.Scheduling.ControlPlane.Web
 ```
 
 - `Mule.DurableActions`: core API, dispatcher, registration, serialization, and contracts.
@@ -44,6 +51,9 @@ dotnet add package Mule.DurableActions.ControlPlane.Web
 - `Mule.DurableActions.FastLane.Redis`: optional Redis-backed buffer for high-throughput, multi-replica foreground work.
 - `Mule.DurableActions.CrowCast`: optional reactive recovery signals for saturated queues, retries, deferrals, and failed replicas.
 - `Mule.DurableActions.Testing`: test harness helpers for durable action assertions.
+- `Mule.DurableActions.Scheduling`: typed one-time and recurring tasks, cron planning, durable occurrences, and replica-safe coordination.
+- `Mule.DurableActions.Scheduling.EntityFrameworkCore`: provider-neutral EF Core storage for schedules and task occurrences.
+- `Mule.DurableActions.Scheduling.Testing`: deterministic time and scheduling test harness.
 - `Mule.DurableActions.ControlPlane.Abstractions`: transport-neutral events, commands, typed identities, and extension contracts.
 - `Mule.DurableActions.ControlPlane.Agent`: runtime journal, event dispatcher, heartbeat, and command execution.
 - `Mule.DurableActions.ControlPlane.Agent.EntityFrameworkCore`: atomic lifecycle journal for EF Core runtimes.
@@ -52,6 +62,8 @@ dotnet add package Mule.DurableActions.ControlPlane.Web
 - `Mule.DurableActions.ControlPlane.Transport.Local`: in-process agent-to-server transport.
 - `Mule.DurableActions.ControlPlane.Transport.Grpc`: persistent duplex transport for remote runtimes.
 - `Mule.DurableActions.ControlPlane.Web`: Zoorce operations UI with AG Grid, Apache ECharts, and SignalR invalidation.
+- `Mule.DurableActions.Scheduling.ControlPlane`: scheduling events, projections, and schedule commands for local or central Control Plane deployments.
+- `Mule.DurableActions.Scheduling.ControlPlane.Web`: scheduling dashboard, schedules grid, and execution history inside the existing Control Plane UI.
 
 Package IDs are descriptive, but namespaces stay short:
 
@@ -65,6 +77,8 @@ using Mule.FastLane.InMemory;
 using Mule.FastLane.Redis;
 using Mule.CrowCast;
 using Mule.Testing;
+using Mule.Scheduling;
+using Mule.Scheduling.Testing;
 using Mule.ControlPlane;
 using Mule.ControlPlane.Agent;
 using Mule.ControlPlane.Server;
@@ -1110,6 +1124,295 @@ Mule uses atomic storage claims and locks so multiple service replicas can run w
 For large workloads, tune `WorkerCount` and `MaxDegreeOfParallelism` independently. Increase `WorkerCount` when storage admission is slow. Increase `MaxDegreeOfParallelism` when handlers are the bottleneck. Use `ExecutionQueueCapacity` to bound claimed work waiting behind slow handlers.
 
 EF Core storage uses optimistic concurrency through `DurableAction.ConcurrencyToken`. When multiple replicas try to lock the same action, one update wins and the others back off without executing that action.
+
+## Scheduling
+
+`Mule.DurableActions.Scheduling` adds durable one-time and recurring tasks without replacing the action engine. The scheduler persists a task occurrence, materializes it as an internal Mule action, and delegates locking, lanes, retries, execution, and recovery to the existing Mule runtime.
+
+This split keeps scheduling optional. Hosts that do not install the package retain the same Mule core and storage model.
+
+### Define Tasks
+
+Use `IMuleTask` when no request is required:
+
+```csharp
+public sealed class RebuildSearchIndexTask(SearchIndexer indexer) : IMuleTask
+{
+    public static MuleTaskKey Key => MuleTaskKey.From("search.rebuild-index.v1");
+
+    public ValueTask ExecuteAsync(
+        MuleTaskContext context,
+        CancellationToken cancellationToken)
+        => indexer.RebuildAsync(cancellationToken);
+}
+```
+
+Use `IMuleTask<TRequest>` when the occurrence must persist input data:
+
+```csharp
+public sealed record SettlementRequest(string Currency, int AccountCount);
+
+public sealed class SettlementTask(SettlementService settlements)
+    : IMuleTask<SettlementRequest>
+{
+    public static MuleTaskKey Key => MuleTaskKey.From("billing.settlement.v1");
+
+    public ValueTask ExecuteAsync(
+        MuleTaskContext<SettlementRequest> context,
+        CancellationToken cancellationToken)
+        => settlements.RunAsync(context.Request, cancellationToken);
+}
+```
+
+Task keys and names are typed values. `MuleTaskKey` identifies the task implementation and should be stable and versioned. `MuleTaskName` identifies a particular one-time occurrence or recurring schedule and is also the idempotency boundary for registration.
+
+Constructor dependencies are resolved when the task executes. Assembly discovery keeps registration compact:
+
+```csharp
+services.AddMule(mule => mule
+    .UseEntityFrameworkCore<AppDbContext>()
+    .UseScheduling(scheduling => scheduling
+        .AddTasksFromAssemblyContaining<SettlementTask>()
+        .UseEntityFrameworkCore<AppDbContext>()));
+```
+
+### Startup Schedules
+
+For a fixed, request-free schedule, place the schedule on the task:
+
+```csharp
+[MuleSchedule(
+    "0 2 * * *",
+    TimeZone = "America/Mexico_City",
+    Lane = "maintenance",
+    Misfire = MuleMisfirePolicy.RunOnce,
+    Overlap = MuleOverlapPolicy.Queue)]
+public sealed class RebuildSearchIndexTask(SearchIndexer indexer) : IMuleTask
+{
+    public static MuleTaskKey Key => MuleTaskKey.From("search.rebuild-index.v1");
+
+    public ValueTask ExecuteAsync(
+        MuleTaskContext context,
+        CancellationToken cancellationToken)
+        => indexer.RebuildAsync(cancellationToken);
+}
+```
+
+When cron or request data comes from configuration, register the task and its default schedule through the same builder:
+
+```csharp
+services.Configure<SettlementSchedule>(
+    configuration.GetSection("Scheduling:Settlement"));
+
+services.AddMule(mule => mule.UseScheduling(scheduling => scheduling
+    .AddTask<SettlementTask, SettlementRequest>(
+        MuleTaskName.From("billing.settlement.daily"),
+        services => new SettlementRequest(
+            services.GetRequiredService<IOptions<SettlementSchedule>>().Value.Currency,
+            500),
+        (services, schedule) =>
+        {
+            var settings = services
+                .GetRequiredService<IOptions<SettlementSchedule>>().Value;
+            schedule.Cron = settings.Cron;
+            schedule.TimeZone = settings.TimeZone;
+            schedule.Lane = "settlements";
+        })));
+```
+
+Default registrations are upserted at startup. Re-registering the same name updates the definition while preserving its durable identity, revision, and occurrence count. A name cannot be reassigned to a different task key.
+
+### Runtime API
+
+`IMuleTaskScheduler` supports the four one-time forms and the same four forms for recurring schedules:
+
+```csharp
+await scheduler.EnqueueAsync<RebuildSearchIndexTask>(name, options);
+await scheduler.EnqueueAsync<RebuildSearchIndexTask>(name, options => { });
+await scheduler.EnqueueAsync<SettlementTask, SettlementRequest>(name, request, options);
+await scheduler.EnqueueAsync<SettlementTask, SettlementRequest>(name, request, options => { });
+
+await scheduler.ScheduleAsync<RebuildSearchIndexTask>(name, options);
+await scheduler.ScheduleAsync<RebuildSearchIndexTask>(name, options => { });
+await scheduler.ScheduleAsync<SettlementTask, SettlementRequest>(name, request, options);
+await scheduler.ScheduleAsync<SettlementTask, SettlementRequest>(name, request, options => { });
+```
+
+The generic constraints bind `TTask` to `IMuleTask` or `IMuleTask<TRequest>`, so a request cannot accidentally be scheduled against an incompatible task.
+
+One-time work can run immediately or at a future instant:
+
+```csharp
+var receipt = await scheduler.EnqueueAsync<SettlementTask, SettlementRequest>(
+    MuleTaskName.From($"billing.settlement.{Ulid.NewUlid()}"),
+    new SettlementRequest("MXN", 250),
+    options =>
+    {
+        options.ExecuteOnUtc = DateTimeOffset.UtcNow.AddMinutes(10);
+        options.Lane = "settlements";
+        options.CorrelationId = "close-2026-11";
+        options.RequestVersion = 2;
+        options.Metadata["tenant"] = "north";
+    },
+    cancellationToken);
+```
+
+Recurring schedules use cron, timezone, execution bounds, and overlap policies:
+
+```csharp
+var schedule = await scheduler.ScheduleAsync<SettlementTask, SettlementRequest>(
+    MuleTaskName.From("billing.settlement.frequent"),
+    new SettlementRequest("USD", 100),
+    options =>
+    {
+        options.Cron = "*/30 * * * * *";
+        options.CronFormat = MuleCronFormat.IncludeSeconds;
+        options.TimeZone = "UTC";
+        options.Lane = "settlements";
+        options.Misfire = MuleMisfirePolicy.CatchUp;
+        options.Overlap = MuleOverlapPolicy.Queue;
+        options.MaxCatchUpOccurrences = 20;
+        options.MaxMisfireLookback = TimeSpan.FromHours(6);
+        options.MaxJitter = TimeSpan.FromSeconds(3);
+        options.MaxOccurrences = 1_000;
+    },
+    cancellationToken);
+```
+
+`MuleTaskEnqueueOptions` controls `ExecuteOnUtc`, lane, correlation id, request version, and metadata. `MuleTaskScheduleOptions` controls cron format, timezone, lane, enabled state, start/end bounds, maximum occurrences, deterministic jitter, request version, and the following policies:
+
+- `MuleMisfirePolicy.Skip`: advance past missed times without creating work.
+- `MuleMisfirePolicy.RunOnce`: create one occurrence after recovery.
+- `MuleMisfirePolicy.CatchUp`: recreate missed occurrences within the configured count and lookback limits.
+- `MuleOverlapPolicy.Allow`: occurrences may execute concurrently.
+- `MuleOverlapPolicy.Skip`: a due occurrence is recorded as skipped while earlier work is active.
+- `MuleOverlapPolicy.Queue`: later occurrences wait until earlier work for the schedule is terminal.
+
+### Schedule Operations
+
+Use `IMuleScheduleManager` for operational changes:
+
+```csharp
+await schedules.PauseAsync(name, cancellationToken);
+await schedules.ResumeAsync(name, cancellationToken);
+await schedules.TriggerAsync(name, cancellationToken);
+await schedules.DeleteAsync(name, cancellationToken);
+```
+
+Pause and resume preserve the schedule. Trigger creates an immediately due manual occurrence with the current request snapshot. Delete is idempotent and rejects schedules that still own active occurrences.
+
+### Coordination And Recovery
+
+The default `MuleSchedulingMode.Scheduled` mode sleeps until the nearest schedule, pending occurrence, cleanup deadline, or in-process signal. `MuleSchedulingMode.Polling` is available for hosts that prefer a fixed recovery interval.
+
+```csharp
+.UseScheduling(scheduling => scheduling.Configure(options =>
+{
+    options.Mode = MuleSchedulingMode.Scheduled;
+    options.ScheduleBatchSize = 100;
+    options.OccurrenceBatchSize = 500;
+    options.LockTimeout = TimeSpan.FromMinutes(2);
+    options.MaterializationRetryDelay = TimeSpan.FromSeconds(5);
+    options.CompletedOccurrenceRetention = TimeSpan.FromDays(30);
+    options.CleanupInterval = TimeSpan.FromHours(1);
+    options.CleanupBatchSize = 500;
+}))
+```
+
+Startup always checks durable schedules and pending occurrences, including work left behind by a stopped replica. Schedule and occurrence claims use leases and optimistic concurrency, so multiple replicas can coordinate over the same store. Materialization and cleanup operate in batches. Terminal occurrence states are monotonic, preventing a late enqueue link from regressing a task that already completed or failed.
+
+Scheduling provides at-least-once execution through Mule. Tasks should be idempotent whenever the external side effect cannot be atomically committed with Mule storage.
+
+Reference measurements from the included benchmarks are intentionally separated from correctness tests:
+
+| Scenario | Result |
+| --- | ---: |
+| Typed one-time enqueue | 10.02 us, 1.82 KB allocated |
+| Recurring schedule upsert | 13.04 us, 2.34 KB allocated |
+| 1,000 tasks, two replicas, SQLite WAL, parallelism 32 | 72.1 tasks/s |
+| Duplicate executions in the two-replica load run | 0 |
+
+The load run completed all 1,000 tasks in 13.88 seconds on the validation machine. Treat these numbers as a reproducible baseline, not a capacity promise for a different database, network, task duration, or host. Run the benchmark and load harness in the target environment:
+
+```bash
+dotnet run -c Release --project benchmarks/Mule.Benchmarks/Mule.Benchmarks.csproj --framework net8.0 -- --filter "*Scheduling*"
+dotnet run -c Release --project benchmarks/Mule.Scheduling.LoadTests/Mule.Scheduling.LoadTests.csproj --framework net8.0 -- --actions 1000 --parallelism 32 --batch-size 250
+```
+
+### EF Core Storage
+
+`Mule.DurableActions.Scheduling.EntityFrameworkCore` composes scheduling entities into the same application `DbContext` used by Mule. The host does not add `DbSet` properties or call a scheduling model method:
+
+```csharp
+services.AddDbContext<AppDbContext>(options => options.UseSqlite(connectionString));
+
+services.AddMule(mule => mule
+    .UseEntityFrameworkCore<AppDbContext>()
+    .UseScheduling(scheduling => scheduling
+        .AddTasksFromAssemblyContaining<SettlementTask>()
+        .UseEntityFrameworkCore<AppDbContext>(storage => storage
+            .ConfigureSchedules(entity =>
+                entity.Property(x => x.Name).HasMaxLength(160))
+            .ConfigureOccurrences(entity =>
+                entity.Property(x => x.CorrelationId).HasMaxLength(96)))));
+```
+
+The package uses only EF Core APIs and provider-neutral defaults. `ConfigureSchedules(...)` and `ConfigureOccurrences(...)` let the host extend column types, lengths, indexes, and provider-specific details without modifying Mule entities. Because scheduling uses the host context, schedule changes can participate in the host transaction.
+
+### Control Plane
+
+Add Scheduling to the existing agent and server registrations. The same integration works with local or gRPC transports:
+
+```csharp
+services.AddMuleControlPlane(controlPlane => controlPlane
+    .UseEntityFrameworkCore(options => options.UseSqlite(controlPlaneConnection))
+    .UseMuleScheduling()
+    .UseWeb(options => options.RoutePrefix = "operations")
+    .UseMuleSchedulingWeb());
+
+services.AddMule(mule => mule
+    .UseScheduling(scheduling => scheduling
+        .AddTasksFromAssemblyContaining<SettlementTask>())
+    .UseControlPlaneAgent(options =>
+    {
+        options.Identity = new ControlPlaneAgentIdentity
+        {
+            ServiceId = ServiceId.From("billing-api"),
+            Environment = EnvironmentId.From("production"),
+            InstanceId = InstanceId.From(Environment.MachineName)
+        };
+    }, agent => agent
+        .UseMuleScheduling()
+        .UseLocalTransport()));
+```
+
+The existing Control Plane gains a scheduling dashboard, schedule catalog, execution history, and authorized pause, resume, trigger, and delete commands. Events use the normal durable agent journal and the normal local or central transport. SignalR sends coalesced invalidations, so the UI updates quickly without polling the grids continuously.
+
+### Scheduling Tests
+
+`Mule.DurableActions.Scheduling.Testing` supplies an in-memory provider and a manual clock:
+
+```csharp
+services.AddMule(mule => mule.UseScheduling(scheduling => scheduling
+    .UseTesting(new DateTimeOffset(2026, 11, 27, 0, 0, 0, TimeSpan.Zero))
+    .AddTask<SettlementTask, SettlementRequest>()));
+
+var harness = provider.GetRequiredService<IMuleSchedulingTestHarness>();
+var result = await harness.AdvanceAsync(TimeSpan.FromMinutes(1));
+var occurrence = await harness.WaitForOccurrenceAsync(
+    receipt.OccurrenceId,
+    MuleTaskOccurrenceStatus.Enqueued);
+```
+
+Use `RunDueAsync()` to drain work at the current instant, `AdvanceAsync(...)` to move time forward, and the find/wait helpers to assert durable state without sleeping in tests.
+
+Run the complete EF Core sample:
+
+```bash
+dotnet run --project samples/Mule.Samples.Scheduling/Mule.Samples.Scheduling.csproj --framework net8.0
+```
+
+The local Control Plane sample also enables Scheduling and exposes its UI under `/operations/scheduling`.
 
 ## Control Plane
 
