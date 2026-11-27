@@ -11,8 +11,12 @@
     const charts = Object.fromEntries(Object.entries(chartNodes).map(([key, node]) => [key, echarts.init(node)]));
     const updated = root.querySelector('[data-dashboard-updated]');
     const refresh = root.querySelector('[data-refresh]');
+    const rangeLabel = root.querySelector('[data-range-label]');
+    const rangeButtons = [...root.querySelectorAll('[data-days]')];
     let currentData;
     let request;
+    let days = 7;
+    let hasLoaded = false;
 
     function value(name, fallback) {
         return getComputedStyle(root).getPropertyValue(name).trim() || fallback;
@@ -68,6 +72,15 @@
         };
     }
 
+    function activityLabel(bucketOnUtc) {
+        const date = new Date(bucketOnUtc);
+        if (days === 1)
+            return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        if (days === 7)
+            return date.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', timeZone: 'UTC' });
+        return date.toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    }
+
     function render(data) {
         if (!data) return;
         const colors = visualTheme();
@@ -91,7 +104,7 @@
                 ...axis(colors),
                 type: 'category',
                 boundaryGap: false,
-                data: activity.map(item => new Date(item.bucketOnUtc).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
+                data: activity.map(item => activityLabel(item.bucketOnUtc))
             },
             yAxis: { ...axis(colors), type: 'value', minInterval: 1 },
             series: [
@@ -102,14 +115,14 @@
             ].map(([name, key], index) => ({
                 name,
                 type: 'line',
-                showSymbol: false,
+                showSymbol: activity.length === 1,
                 smooth: .2,
                 lineStyle: { width: index === 0 ? 2 : 1.5 },
                 areaStyle: index === 0 ? { opacity: .07 } : undefined,
                 emphasis: { focus: 'series' },
                 data: activity.map(point => point[key])
             }))
-        } : emptyOption(colors, 'No action activity during the last 24 hours'), { notMerge: true });
+        } : emptyOption(colors, 'No action activity during the selected period'), { notMerge: true });
 
         const statusItems = [
             ['Pending', data.pending, colors.warning],
@@ -181,21 +194,34 @@
 
     async function load() {
         request?.abort();
-        request = new AbortController();
+        const controller = new AbortController();
+        request = controller;
+        root.setAttribute('aria-busy', 'true');
+        if (!hasLoaded) root.classList.add('is-loading');
         refresh?.classList.add('is-loading');
         try {
-            const response = await fetch(root.dataset.source, {
+            const url = new URL(root.dataset.source, location.href);
+            url.searchParams.set('days', String(days));
+            const response = await fetch(url, {
                 headers: { Accept: 'application/json' },
-                signal: request.signal
+                signal: controller.signal
             });
             if (!response.ok) throw new Error('Dashboard unavailable');
             currentData = await response.json();
             render(currentData);
+            hasLoaded = true;
+            root.classList.remove('is-loading');
             updated.textContent = `Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
         } catch (error) {
-            if (error.name !== 'AbortError') updated.textContent = 'Dashboard data is unavailable';
+            if (error.name !== 'AbortError') {
+                root.classList.remove('is-loading');
+                updated.textContent = 'Dashboard data is unavailable';
+            }
         } finally {
-            refresh?.classList.remove('is-loading');
+            if (request === controller) {
+                root.setAttribute('aria-busy', 'false');
+                refresh?.classList.remove('is-loading');
+            }
         }
     }
 
@@ -205,6 +231,14 @@
     }
 
     refresh?.addEventListener('click', load);
+    rangeButtons.forEach(button => button.addEventListener('click', () => {
+        const selectedDays = Number(button.dataset.days);
+        if (selectedDays === days) return;
+        days = selectedDays;
+        rangeLabel.textContent = `${days}d`;
+        rangeButtons.forEach(candidate => candidate.setAttribute('aria-pressed', String(candidate === button)));
+        load();
+    }));
     window.addEventListener('mule:control-plane:changed', event => {
         if (['all', 'dashboard'].includes(event.detail?.scope)) load();
     });

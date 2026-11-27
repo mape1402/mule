@@ -23,6 +23,8 @@ using Mule.ControlPlane.Storage.EntityFrameworkCore;
 using Mule.ControlPlane.Web;
 using NSubstitute;
 using Xunit;
+using Zoorce.Web.UI.Layout;
+using Zoorce.Web.UI.Theming;
 
 public sealed partial class ControlPlaneWebTests
 {
@@ -53,8 +55,29 @@ public sealed partial class ControlPlaneWebTests
             if (path is "/operations/agents" or "/operations/commands")
                 Assert.Contains("mule-catalog-surface", html, StringComparison.Ordinal);
             if (path == "/operations")
+            {
                 Assert.Contains("mule-dashboard-charts", html, StringComparison.Ordinal);
+                Assert.Contains("data-dashboard-metric-skeleton", html, StringComparison.Ordinal);
+                Assert.Contains("data-dashboard-chart-skeleton", html, StringComparison.Ordinal);
+                Assert.Contains("aria-busy=\"true\"", html, StringComparison.Ordinal);
+            }
+            Assert.Contains("data-time-range", html, StringComparison.Ordinal);
+            Assert.Contains("data-days=\"120\"", html, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public void WebRegistrationUsesTheAmethystThemeByDefault()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        var builder = Substitute.For<IControlPlaneRegistrationBuilder>();
+        builder.Services.Returns(services);
+
+        builder.UseWeb();
+
+        var shell = services.BuildServiceProvider().GetRequiredService<IOptions<ZoorceShellOptions>>().Value;
+        Assert.Equal(ZoorceThemePreset.Amethyst, shell.Themes.ActivePreset);
     }
 
     [Fact]
@@ -82,6 +105,12 @@ public sealed partial class ControlPlaneWebTests
         Assert.Contains("visualTheme()", dashboard);
         Assert.Contains("new MutationObserver(renderTheme)", dashboard);
         Assert.Contains("new ResizeObserver", dashboard);
+        Assert.Contains("url.searchParams.set('days', String(days))", dashboard);
+        Assert.Contains("data-days", dashboard);
+        Assert.Contains("showSymbol: activity.length === 1", dashboard);
+        Assert.Contains("function activityLabel", dashboard);
+        Assert.Contains("root.classList.remove('is-loading')", dashboard);
+        Assert.Contains("timeZone: 'UTC'", dashboard);
         Assert.Contains("agGrid.themeQuartz.withParams", actions);
         Assert.Contains("field: 'traceId'", actions);
         Assert.Contains("headerName: 'Service / Agent'", actions);
@@ -94,6 +123,7 @@ public sealed partial class ControlPlaneWebTests
         Assert.Contains("Attempt ${event.attempt", actions);
         Assert.Contains("grid.sizeColumnsToFit()", actions);
         Assert.Contains("dialog.showModal()", actions);
+        Assert.Contains("days: String(days)", actions);
         Assert.Contains("row.status !== 'Failed'", actions);
         Assert.Contains("row.status !== 'Pending'", actions);
         Assert.DoesNotContain("window.prompt", actions);
@@ -108,10 +138,12 @@ public sealed partial class ControlPlaneWebTests
         Assert.Contains("field: 'traceId'", catalog);
         Assert.Contains("relatedActionId", catalog);
         Assert.Contains("navigator.clipboard.writeText", catalog);
+        Assert.Contains("url.searchParams.set('days', String(days))", catalog);
         Assert.Contains(".z-main:has(>.mule-catalog-reference)", compactCatalogCss);
         Assert.Contains("grid-template-rows:autominmax(0,1fr)auto", compactCatalogCss);
         Assert.Contains(".z-main:has(>.mule-dashboard-reference)", compactDashboardCss);
         Assert.Contains("grid-template-areas:\"activityactivitystatus\"\"backlogfailuresfailures\"", compactDashboardCss);
+        Assert.Contains(".mule-dashboard-reference.is-loading.mule-dashboard-chart-skeleton", compactDashboardCss);
         Assert.Contains("constpending=newMap()", Whitespace().Replace(live, string.Empty));
         Assert.Contains("pending.values()", live);
         Assert.Contains("connection.stop()", live);
@@ -139,8 +171,11 @@ public sealed partial class ControlPlaneWebTests
             "/operations/actions?handler=List&status=Pending");
         var invalidStatus = await application.GetTestClient().GetFromJsonAsync<JsonElement>(
             "/operations/actions?handler=List&status=not-a-status");
+        var normalizedRange = await application.GetTestClient().GetFromJsonAsync<JsonElement>(
+            "/operations/actions?handler=List&days=999");
         Assert.Single(filtered.GetProperty("items").EnumerateArray());
         Assert.Single(invalidStatus.GetProperty("items").EnumerateArray());
+        Assert.Single(normalizedRange.GetProperty("items").EnumerateArray());
     }
 
     [Fact]

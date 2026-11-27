@@ -27,7 +27,7 @@ public static class ControlPlaneWebRegistrationExtensions
             {
                 shell.ApplicationName = options.ApplicationName;
                 shell.BrandMark = "M";
-                shell.UseThemePreset(ZoorceThemePreset.Verdant);
+                shell.UseThemePreset(ZoorceThemePreset.Amethyst);
             });
         builder.Services.AddAuthorization();
         builder.Services.AddSignalR();

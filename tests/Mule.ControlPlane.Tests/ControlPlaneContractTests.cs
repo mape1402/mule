@@ -114,6 +114,21 @@ public sealed class ControlPlaneContractTests
         Assert.Empty(result.Payload);
     }
 
+    [Fact]
+    public async Task TimeRangeOverloadsRemainCompatibleWithLegacyQueryProviders()
+    {
+        var now = DateTimeOffset.UtcNow;
+        IControlPlaneQueryService queries = new LegacyQueryService(now);
+
+        var dashboard = await queries.GetDashboardAsync(null, null, now.AddDays(-7));
+        var agents = await queries.GetAgentsAsync(null, null, now.AddDays(-7));
+        var commands = await queries.GetCommandsAsync(100, now.AddDays(-7));
+
+        Assert.Equal(2, dashboard.Pending);
+        Assert.Single(agents);
+        Assert.Single(commands);
+    }
+
     private static ControlPlaneAgentIdentity Identity() => new()
     {
         ServiceId = ServiceId.From("orders"),
@@ -121,4 +136,45 @@ public sealed class ControlPlaneContractTests
         Environment = EnvironmentId.From("test"),
         ApplicationVersion = "1.0.0"
     };
+
+    private sealed class LegacyQueryService(DateTimeOffset now) : IControlPlaneQueryService
+    {
+        public ValueTask<ControlPlaneActionPage> GetActionsAsync(
+            ControlPlaneActionQuery query,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(new ControlPlaneActionPage([], 0, 1, 25));
+
+        public ValueTask<ControlPlaneActionSummary> GetActionAsync(
+            Ulid actionId,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<ControlPlaneActionSummary>(null);
+
+        public ValueTask<IReadOnlyCollection<ControlPlaneEventEnvelope>> GetActionEventsAsync(
+            Ulid actionId,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<IReadOnlyCollection<ControlPlaneEventEnvelope>>([]);
+
+        public ValueTask<ControlPlaneDashboardSnapshot> GetDashboardAsync(
+            ServiceId? serviceId = null,
+            EnvironmentId? environment = null,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(new ControlPlaneDashboardSnapshot { Pending = 2 });
+
+        public ValueTask<IReadOnlyCollection<ControlPlaneAgentSummary>> GetAgentsAsync(
+            ServiceId? serviceId = null,
+            EnvironmentId? environment = null,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<IReadOnlyCollection<ControlPlaneAgentSummary>>([
+                new(ServiceId.From("orders"), EnvironmentId.From("test"), InstanceId.From("recent"), "1.0.0", now, 0, 0, null),
+                new(ServiceId.From("orders"), EnvironmentId.From("test"), InstanceId.From("stale"), "1.0.0", now.AddDays(-10), 0, 0, null)
+            ]);
+
+        public ValueTask<IReadOnlyCollection<ControlPlaneCommandSummary>> GetCommandsAsync(
+            int take = 100,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<IReadOnlyCollection<ControlPlaneCommandSummary>>([
+                new(Ulid.NewUlid(), ControlPlaneCommandKind.CancelAction, ServiceId.From("orders"), EnvironmentId.From("test"), null, ControlPlaneCommandStatus.Pending, now, null, "tests", null, null),
+                new(Ulid.NewUlid(), ControlPlaneCommandKind.CancelAction, ServiceId.From("orders"), EnvironmentId.From("test"), null, ControlPlaneCommandStatus.Pending, now.AddDays(-10), null, "tests", null, null)
+            ]);
+    }
 }

@@ -338,5 +338,5 @@ ASALocalRun/
 
 # Agent working notes
 agent-workload/
-agents/
+/agents/
 samples/**/.data/

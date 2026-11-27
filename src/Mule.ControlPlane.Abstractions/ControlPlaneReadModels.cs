@@ -10,7 +10,10 @@ public sealed record ControlPlaneActionQuery(
     ServiceId? ServiceId = null,
     EnvironmentId? Environment = null,
     bool Descending = true,
-    ControlPlaneActionStatus? OperationalStatus = null);
+    ControlPlaneActionStatus? OperationalStatus = null)
+{
+    public DateTimeOffset? SinceUtc { get; init; }
+}
 
 public sealed record ControlPlaneActionPage(
     IReadOnlyCollection<ControlPlaneActionSummary> Items,
@@ -107,12 +110,36 @@ public interface IControlPlaneQueryService
         EnvironmentId? environment = null,
         CancellationToken cancellationToken = default);
 
+    ValueTask<ControlPlaneDashboardSnapshot> GetDashboardAsync(
+        ServiceId? serviceId,
+        EnvironmentId? environment,
+        DateTimeOffset sinceUtc,
+        CancellationToken cancellationToken = default)
+        => GetDashboardAsync(serviceId, environment, cancellationToken);
+
     ValueTask<IReadOnlyCollection<ControlPlaneAgentSummary>> GetAgentsAsync(
         ServiceId? serviceId = null,
         EnvironmentId? environment = null,
         CancellationToken cancellationToken = default);
 
+    async ValueTask<IReadOnlyCollection<ControlPlaneAgentSummary>> GetAgentsAsync(
+        ServiceId? serviceId,
+        EnvironmentId? environment,
+        DateTimeOffset sinceUtc,
+        CancellationToken cancellationToken = default)
+        => (await GetAgentsAsync(serviceId, environment, cancellationToken))
+            .Where(item => item.LastSeenOnUtc >= sinceUtc)
+            .ToArray();
+
     ValueTask<IReadOnlyCollection<ControlPlaneCommandSummary>> GetCommandsAsync(
         int take = 100,
         CancellationToken cancellationToken = default);
+
+    async ValueTask<IReadOnlyCollection<ControlPlaneCommandSummary>> GetCommandsAsync(
+        int take,
+        DateTimeOffset sinceUtc,
+        CancellationToken cancellationToken = default)
+        => (await GetCommandsAsync(take, cancellationToken))
+            .Where(item => item.CreatedOnUtc >= sinceUtc)
+            .ToArray();
 }

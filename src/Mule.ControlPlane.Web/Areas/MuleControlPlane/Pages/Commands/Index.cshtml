@@ -19,6 +19,12 @@
                 <button type="button" data-status-value="Rejected" aria-pressed="false">Rejected</button>
             </div>
             <div class="mule-catalog-toolbar-end">
+                <div class="mule-time-range" data-time-range role="group" aria-label="Commands time range">
+                    @foreach (var days in new[] { 1, 7, 30, 90, 120 })
+                    {
+                        <button type="button" data-days="@days" aria-pressed="@(days == 7 ? "true" : "false")">@days.ToString()d</button>
+                    }
+                </div>
                 <button type="button" class="mule-catalog-icon" data-refresh title="Refresh" aria-label="Refresh">&#8635;</button>
                 <button type="button" class="mule-catalog-icon" data-density title="Toggle density" aria-label="Toggle density">&#8645;</button>
                 <button type="button" class="mule-catalog-icon" data-fit-columns title="Fit columns" aria-label="Fit columns">&#8596;</button>

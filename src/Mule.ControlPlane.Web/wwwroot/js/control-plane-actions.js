@@ -8,10 +8,12 @@
     const dialog = root.querySelector('[data-command-dialog]');
     const dialogForm = root.querySelector('[data-command-form]');
     const feedback = root.querySelector('[data-feedback]');
+    const rangeButtons = [...root.querySelectorAll('[data-days]')];
     const token = root.querySelector('input[name="__RequestVerificationToken"]')?.value;
     let selected;
     let pendingCommand;
     let status = '';
+    let days = 7;
     let compact = false;
     let searchTimer;
     let fitTimer;
@@ -73,7 +75,8 @@
                     const query = new URLSearchParams({
                         page: String(Math.floor(params.startRow / 50) + 1),
                         pageSize: '50',
-                        search: root.querySelector('[data-search]').value.trim()
+                        search: root.querySelector('[data-search]').value.trim(),
+                        days: String(days)
                     });
                     if (status) query.set('status', status);
                     const response = await fetch(`${root.dataset.source}&${query}`, { headers: { Accept: 'application/json' } });
@@ -210,6 +213,14 @@
     root.querySelectorAll('[data-status-value]').forEach(button => button.addEventListener('click', () => {
         status = button.dataset.statusValue;
         root.querySelectorAll('[data-status-value]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+        reload();
+    }));
+    rangeButtons.forEach(button => button.addEventListener('click', () => {
+        const selectedDays = Number(button.dataset.days);
+        if (selectedDays === days) return;
+        days = selectedDays;
+        rangeButtons.forEach(candidate => candidate.setAttribute('aria-pressed', String(candidate === button)));
+        closeInspector();
         reload();
     }));
     root.querySelector('[data-refresh]').addEventListener('click', reload);

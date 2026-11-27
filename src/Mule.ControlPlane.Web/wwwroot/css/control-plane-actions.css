@@ -119,6 +119,10 @@ body:has(.mule-actions-reference) {
     padding-inline: 6px;
 }
 
+.mule-actions-workspace.inspector-open .mule-time-range {
+    display: none;
+}
+
 .mule-status-tabs button {
     height: 27px;
     padding: 0 8px;
