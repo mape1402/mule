@@ -22,6 +22,10 @@
     <ProjectReference Include="..\..\src\Mule.OpenTelemetry\Mule.OpenTelemetry.csproj" />
     <ProjectReference Include="..\..\src\Mule.MultiTenancy\Mule.MultiTenancy.csproj" />
     <ProjectReference Include="..\..\src\Mule.MultiTenancy.Scheduling\Mule.MultiTenancy.Scheduling.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Results\Mule.Results.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Results.EntityFrameworkCore\Mule.Results.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Results.ControlPlane\Mule.Results.ControlPlane.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Results.ControlPlane.Web\Mule.Results.ControlPlane.Web.csproj" />
     <ProjectReference Include="..\..\src\Mule.Recovery.ControlPlane\Mule.Recovery.ControlPlane.csproj" />
     <ProjectReference Include="..\..\src\Mule.Recovery.ControlPlane.Web\Mule.Recovery.ControlPlane.Web.csproj" />
     <ProjectReference Include="..\..\src\Mule.Scheduling\Mule.Scheduling.csproj" />
