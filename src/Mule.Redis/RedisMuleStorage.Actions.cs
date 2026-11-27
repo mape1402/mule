@@ -11,7 +11,8 @@ internal sealed partial class RedisMuleStorage :
     IMuleBatchTerminalStorage,
     IMuleReplayStorage,
     IMuleCancellationStorage,
-    IMuleTerminalCancellationStorage
+    IMuleTerminalCancellationStorage,
+    IMuleCleanupStorage
 {
     private readonly RedisMuleConnection _connection;
     private readonly RedisMuleKeyspace _keys;
@@ -405,6 +406,109 @@ internal sealed partial class RedisMuleStorage :
             ? null
             : DateTimeOffset.FromUnixTimeMilliseconds((long)entries[0].Score);
     }
+
+    public async Task<IReadOnlyCollection<MuleCleanupPartition>> ReadCleanupPartitionsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var database = await _connection.GetDatabaseAsync(cancellationToken);
+        await EnsureCleanupIndexesAsync(database, cancellationToken);
+        var lanes = await database.SetMembersAsync(_keys.Lanes);
+        var reads = new List<(string Lane, DurableActionStatus Status, Task<SortedSetEntry[]> Read)>();
+        foreach (var laneValue in lanes)
+        {
+            var lane = laneValue.ToString();
+            foreach (var status in TerminalStatuses)
+            {
+                reads.Add((
+                    lane,
+                    status,
+                    database.SortedSetRangeByRankWithScoresAsync(
+                        _keys.LaneStatus(lane, status),
+                        0,
+                        0,
+                        Order.Ascending)));
+            }
+        }
+
+        await Task.WhenAll(reads.Select(x => x.Read));
+        cancellationToken.ThrowIfCancellationRequested();
+        return reads
+            .Where(x => x.Read.Result.Length > 0)
+            .Select(x => new MuleCleanupPartition(
+                x.Lane,
+                x.Status,
+                DateTimeOffset.FromUnixTimeMilliseconds((long)x.Read.Result[0].Score)))
+            .ToArray();
+    }
+
+    public async Task<int> CleanAsync(
+        MuleCleanupRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request == null)
+            throw new ArgumentNullException(nameof(request));
+        if (!TerminalStatuses.Contains(request.Status))
+            throw new ArgumentOutOfRangeException(nameof(request), request.Status, "Cleanup can only target terminal action statuses.");
+
+        EnsureCanWrite();
+        var database = await _connection.GetDatabaseAsync(cancellationToken);
+        var deleted = (long)await database.ScriptEvaluateAsync(
+            RedisMuleScripts.CleanTerminal,
+            RedisKeys(
+                _keys.LaneStatus(request.Lane, request.Status),
+                _keys.ForStatus(request.Status),
+                _keys.ActiveReplaySources,
+                _keys.ActionDedupe,
+                _keys.RetriesByActionKey,
+                _keys.Latencies),
+            RedisValues(
+                RedisMuleActionCodec.Milliseconds(request.OlderThanUtc),
+                Math.Max(1, request.BatchSize),
+                _keys.Root,
+                (int)request.Status));
+        cancellationToken.ThrowIfCancellationRequested();
+        if (deleted > 0)
+            await _connection.AcknowledgeReplicationAsync(database, cancellationToken);
+        return checked((int)deleted);
+    }
+
+    private async Task EnsureCleanupIndexesAsync(IDatabase database, CancellationToken cancellationToken)
+    {
+        const int batchSize = 1_000;
+        while ((long)await database.ScriptEvaluateAsync(
+            RedisMuleScripts.BackfillActiveReplays,
+            RedisKeys(
+                _keys.CleanupMigration,
+                _keys.ReplayCleanupBackfill,
+                _keys.ReplayDue,
+                _keys.ActiveReplaySources),
+            RedisValues(_keys.Root, batchSize)) > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        foreach (var status in TerminalStatuses)
+        {
+            while ((long)await database.ScriptEvaluateAsync(
+                RedisMuleScripts.BackfillCleanupIndexes,
+                RedisKeys(
+                    _keys.CleanupMigration,
+                    _keys.CleanupBackfill(status),
+                    _keys.ForStatus(status),
+                    _keys.ActiveReplaySources),
+                RedisValues(_keys.Root, (int)status, batchSize)) > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
+    }
+
+    private static readonly DurableActionStatus[] TerminalStatuses =
+    [
+        DurableActionStatus.Completed,
+        DurableActionStatus.Failed,
+        DurableActionStatus.Cancelled
+    ];
 
     public async Task SaveChangesAsync(CancellationToken cancellationToken = default)
     {

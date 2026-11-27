@@ -77,6 +77,10 @@ for index = 0, count - 1 do
         if status == 3 then score = terminal end
         if status == 4 then score = cancelled end
         redis.call('ZADD', KEYS[4 + status], score, id)
+        if status >= 2 and status <= 4 then
+            local laneStatus = string.gsub(laneDue, ':due$', ':status:' .. status)
+            redis.call('ZADD', laneStatus, terminal, id)
+        end
         added = added + 1
     end
 end
@@ -191,6 +195,7 @@ for index = 0, count - 1 do
             redis.call('ZREM', KEYS[2], id)
             redis.call('ZREM', KEYS[3], id)
             redis.call('ZADD', KEYS[4], completed, id)
+            redis.call('ZADD', string.gsub(laneDue, ':due$', ':status:2'), completed, id)
             redis.call('HINCRBY', KEYS[5], lane, -1)
             redis.call('HINCRBY', KEYS[6], actionType, -1)
             if started then
@@ -239,6 +244,7 @@ else
     redis.call('ZREM', KEYS[2], id)
     redis.call('ZREM', laneDue, id)
     redis.call('ZADD', KEYS[6], created, id)
+    redis.call('ZADD', string.gsub(laneDue, ':due$', ':status:3'), now, id)
     redis.call('HINCRBY', KEYS[3], lane, -1)
     redis.call('HINCRBY', KEYS[7], actionType, -1)
     redis.call('HINCRBY', KEYS[9], actionType, 1)
@@ -270,6 +276,7 @@ redis.call('ZREM', laneDue, id)
 redis.call('ZREM', KEYS[3], id)
 redis.call('ZREM', KEYS[4], id)
 redis.call('ZADD', KEYS[5], completed, id)
+redis.call('ZADD', string.gsub(laneDue, ':due$', ':status:2'), completed, id)
 redis.call('HINCRBY', KEYS[6], lane, -1)
 redis.call('HINCRBY', KEYS[7], actionType, -1)
 if started then
@@ -314,6 +321,7 @@ else
     redis.call('ZREM', KEYS[2], id)
     redis.call('ZREM', laneDue, id)
     redis.call('ZADD', KEYS[5], created, id)
+    redis.call('ZADD', string.gsub(laneDue, ':due$', ':status:3'), now, id)
     redis.call('HINCRBY', KEYS[6], lane, -1)
     redis.call('HINCRBY', KEYS[7], actionType, -1)
     redis.call('HINCRBY', KEYS[9], actionType, 1)
@@ -366,6 +374,7 @@ redis.call('ZREM', laneDue, id)
 redis.call('ZREM', KEYS[3], id)
 redis.call('ZREM', KEYS[4], id)
 redis.call('ZADD', KEYS[5], now, id)
+redis.call('ZADD', string.gsub(laneDue, ':due$', ':status:4'), now, id)
 redis.call('HINCRBY', KEYS[6], lane, -1)
 redis.call('HINCRBY', KEYS[7], actionType, -1)
 redis.call('HINCRBYFLOAT', KEYS[8], 'terminalSum', now - created)
@@ -385,6 +394,17 @@ if status ~= 0 or (locked and locked ~= '') then return { 3, '' } end
 redis.call('HSET', replayKey,
     'status', 2, 'cancelled', ARGV[3], 'next', '', 'ct', ARGV[4])
 redis.call('ZREM', KEYS[2], requestId)
+local source = redis.call('HGET', replayKey, 'source')
+local active = redis.call('HINCRBY', KEYS[3], source, -1)
+if active <= 0 then
+    redis.call('HDEL', KEYS[3], source)
+    local sourceKey = ARGV[2] .. ':action:' .. source
+    if redis.call('EXISTS', sourceKey) == 1 and tonumber(redis.call('HGET', sourceKey, 'status')) == 3 then
+        local laneDue = redis.call('HGET', sourceKey, 'laneDue')
+        local terminal = tonumber(redis.call('HGET', sourceKey, 'terminal'))
+        if laneDue and terminal then redis.call('ZADD', string.gsub(laneDue, ':due$', ':status:3'), terminal, source) end
+    end
+end
 return { 1, ARGV[3] }
 """;
 
@@ -437,6 +457,119 @@ end
 return deleted
 """;
 
+    public const string CleanTerminal = """
+local ids = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, tonumber(ARGV[2]))
+local deleted = 0
+local status = tonumber(ARGV[4])
+
+local function decrementHash(key, field, amount)
+    if not field or field == '' or amount == 0 then return end
+    local value = redis.call('HINCRBY', key, field, -amount)
+    if value <= 0 then redis.call('HDEL', key, field) end
+end
+
+local function decrementMetric(field, amount)
+    if amount == 0 then return end
+    local value = redis.call('HINCRBYFLOAT', KEYS[6], field, -amount)
+    if tonumber(value) <= 0 then redis.call('HDEL', KEYS[6], field) end
+end
+
+for _, id in ipairs(ids) do
+    local actionKey = ARGV[3] .. ':action:' .. id
+    if status == 3 and redis.call('HEXISTS', KEYS[3], id) == 1 then
+        redis.call('ZREM', KEYS[1], id)
+    elseif redis.call('EXISTS', actionKey) == 1 and tonumber(redis.call('HGET', actionKey, 'status')) == status then
+        local dedupeField = redis.call('HGET', actionKey, 'dedupeField')
+        local actionType = redis.call('HGET', actionKey, 'key')
+        local attempts = tonumber(redis.call('HGET', actionKey, 'attempts') or '0')
+        local created = tonumber(redis.call('HGET', actionKey, 'created'))
+        local started = tonumber(redis.call('HGET', actionKey, 'started'))
+        local completed = tonumber(redis.call('HGET', actionKey, 'completed'))
+        local terminal = tonumber(redis.call('HGET', actionKey, 'terminal'))
+        if dedupeField and dedupeField ~= '' then redis.call('HDEL', KEYS[4], dedupeField) end
+        decrementHash(KEYS[5], actionType, attempts)
+        if created and started then
+            decrementMetric('enqueueExecutionSum', started - created)
+            decrementMetric('enqueueExecutionCount', 1)
+        end
+        if started and completed then
+            decrementMetric('executionSum', completed - started)
+            decrementMetric('executionCount', 1)
+        end
+        if created and terminal then
+            decrementMetric('terminalSum', terminal - created)
+            decrementMetric('terminalCount', 1)
+        end
+        redis.call('DEL', actionKey)
+        redis.call('ZREM', KEYS[2], id)
+        deleted = deleted + 1
+    end
+    redis.call('ZREM', KEYS[1], id)
+end
+
+return deleted
+""";
+
+    public const string BackfillActiveReplays = """
+local field = 'active-replays-v1'
+local state = redis.call('HGET', KEYS[1], field)
+if state == 'done' then return 0 end
+if not state then
+    redis.call('DEL', KEYS[4])
+    redis.call('ZUNIONSTORE', KEYS[2], 1, KEYS[3])
+    redis.call('HSET', KEYS[1], field, 'running')
+end
+
+local entries = redis.call('ZPOPMIN', KEYS[2], tonumber(ARGV[2]))
+for index = 1, #entries, 2 do
+    local replayKey = ARGV[1] .. ':replay:' .. entries[index]
+    if redis.call('EXISTS', replayKey) == 1 and tonumber(redis.call('HGET', replayKey, 'status')) == 0 then
+        local source = redis.call('HGET', replayKey, 'source')
+        redis.call('HINCRBY', KEYS[4], source, 1)
+        local sourceKey = ARGV[1] .. ':action:' .. source
+        local laneDue = redis.call('HGET', sourceKey, 'laneDue')
+        if laneDue then redis.call('ZREM', string.gsub(laneDue, ':due$', ':status:3'), source) end
+    end
+end
+if redis.call('ZCARD', KEYS[2]) == 0 then
+    redis.call('HSET', KEYS[1], field, 'done')
+    redis.call('DEL', KEYS[2])
+end
+return #entries / 2
+""";
+
+    public const string BackfillCleanupIndexes = """
+local status = tonumber(ARGV[2])
+local field = 'terminal-status-' .. status .. '-v1'
+local state = redis.call('HGET', KEYS[1], field)
+if state == 'done' then return 0 end
+if not state then
+    redis.call('ZUNIONSTORE', KEYS[2], 1, KEYS[3])
+    redis.call('HSET', KEYS[1], field, 'running')
+end
+
+local entries = redis.call('ZPOPMIN', KEYS[2], tonumber(ARGV[3]))
+for index = 1, #entries, 2 do
+    local id = entries[index]
+    local actionKey = ARGV[1] .. ':action:' .. id
+    if redis.call('EXISTS', actionKey) == 1 and tonumber(redis.call('HGET', actionKey, 'status')) == status then
+        local laneDue = redis.call('HGET', actionKey, 'laneDue')
+        local terminal = tonumber(redis.call('HGET', actionKey, 'terminal'))
+        if not terminal and status == 2 then terminal = tonumber(redis.call('HGET', actionKey, 'completed')) end
+        if not terminal and status == 4 then terminal = tonumber(redis.call('HGET', actionKey, 'cancelled')) end
+        local active = status == 3 and redis.call('HEXISTS', KEYS[4], id) == 1
+        if laneDue and terminal and not active then
+            redis.call('ZADD', string.gsub(laneDue, ':due$', ':status:' .. status), terminal, id)
+        end
+    end
+end
+if redis.call('ZCARD', KEYS[2]) == 0 then
+    redis.call('HSET', KEYS[1], field, 'done')
+    redis.call('DEL', KEYS[2])
+end
+return #entries / 2
+""";
+
     public const string ScheduleReplay = """
 local requestKey = ARGV[1] .. ':replay:' .. ARGV[2]
 if redis.call('EXISTS', requestKey) == 1 then
@@ -483,6 +616,9 @@ redis.call('HSET', requestKey,
 redis.call('HSET', KEYS[2], ARGV[5], ARGV[2])
 redis.call('HSET', KEYS[3], ARGV[13], ARGV[2])
 redis.call('ZADD', KEYS[1], ARGV[11], ARGV[2])
+redis.call('HINCRBY', KEYS[4], ARGV[4], 1)
+local sourceLaneDue = redis.call('HGET', sourceKey, 'laneDue')
+if sourceLaneDue then redis.call('ZREM', string.gsub(sourceLaneDue, ':due$', ':status:3'), ARGV[4]) end
 return { 0, ARGV[2] }
 """;
 
@@ -555,6 +691,17 @@ redis.call('HSET', KEYS[1],
     'status', 1, 'materialized', ARGV[13], 'locked', '',
     'lockToken', '', 'next', '', 'error', '', 'ct', ARGV[14])
 redis.call('ZREM', KEYS[9], redis.call('HGET', KEYS[1], 'id'))
+local source = redis.call('HGET', KEYS[1], 'source')
+local active = redis.call('HINCRBY', KEYS[10], source, -1)
+if active <= 0 then
+    redis.call('HDEL', KEYS[10], source)
+    local sourceKey = ARGV[15] .. ':action:' .. source
+    if redis.call('EXISTS', sourceKey) == 1 and tonumber(redis.call('HGET', sourceKey, 'status')) == 3 then
+        local laneDue = redis.call('HGET', sourceKey, 'laneDue')
+        local terminal = tonumber(redis.call('HGET', sourceKey, 'terminal'))
+        if laneDue and terminal then redis.call('ZADD', string.gsub(laneDue, ':due$', ':status:3'), terminal, source) end
+    end
+end
 return outcome
 """;
 

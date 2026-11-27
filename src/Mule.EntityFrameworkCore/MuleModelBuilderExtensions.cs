@@ -58,6 +58,8 @@ public static class MuleModelBuilderExtensions
             entity.HasIndex(x => new { x.Status, x.PendingReason, x.NextAttemptOnUtc });
             entity.HasIndex(x => new { x.Status, x.LockedOnUtc });
             entity.HasIndex(x => new { x.Status, x.CompletedOnUtc });
+            entity.HasIndex(x => new { x.Status, x.TerminalOnUtc, x.Id });
+            entity.HasIndex(x => new { x.Lane, x.Status, x.TerminalOnUtc, x.Id });
             entity.HasIndex(x => new { x.Key, x.DeduplicationKey });
 
             foreach (var actionConfiguration in options.ActionConfigurations)

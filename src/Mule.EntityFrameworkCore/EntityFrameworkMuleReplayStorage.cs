@@ -18,7 +18,6 @@ internal partial class EntityFrameworkMuleStorage<TDbContext>
             return ExistingRequestResult(existingRequest, sourceActionId, request);
 
         var source = await Actions
-            .AsNoTracking()
             .SingleOrDefaultAsync(x => x.Id == sourceActionId, cancellationToken);
         if (source == null)
             return Result(MuleReplayOutcome.NotFound, null);
@@ -51,6 +50,7 @@ internal partial class EntityFrameworkMuleStorage<TDbContext>
         };
 
         await Replays.AddAsync(replay, cancellationToken);
+        source.ConcurrencyToken = Ulid.NewUlid();
         try
         {
             await _dbContext.SaveChangesAsync(cancellationToken);
@@ -72,6 +72,12 @@ internal partial class EntityFrameworkMuleStorage<TDbContext>
                     cancellationToken);
             if (existingBranch != null)
                 return Result(MuleReplayOutcome.ReplayAlreadyExists, existingBranch);
+
+            var sourceStillExists = await Actions
+                .AsNoTracking()
+                .AnyAsync(x => x.Id == sourceActionId, cancellationToken);
+            if (!sourceStillExists)
+                return Result(MuleReplayOutcome.NotFound, null);
 
             throw;
         }
