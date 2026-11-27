@@ -19,6 +19,8 @@ public interface IMuleSchedulingStorage
 
     ValueTask<DateTimeOffset?> GetNextScheduleOnUtcAsync(DateTimeOffset now, CancellationToken cancellationToken = default);
 
+    ValueTask<DateTimeOffset?> GetNextOccurrenceOnUtcAsync(DateTimeOffset now, CancellationToken cancellationToken = default);
+
     ValueTask<bool> AdvanceScheduleAsync(
         Ulid scheduleId,
         Ulid claimToken,
@@ -50,7 +52,18 @@ public interface IMuleSchedulingStorage
         DateTimeOffset now,
         CancellationToken cancellationToken = default);
 
-    ValueTask MarkOccurrenceRunningAsync(Ulid occurrenceId, DateTimeOffset now, CancellationToken cancellationToken = default);
+    ValueTask MarkOccurrenceRunningAsync(
+        Ulid occurrenceId,
+        Ulid actionId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default);
+
+    ValueTask MarkOccurrenceRetryingAsync(
+        Ulid occurrenceId,
+        Ulid actionId,
+        string error,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default);
 
     ValueTask MarkOccurrenceCompletedAsync(Ulid occurrenceId, DateTimeOffset now, CancellationToken cancellationToken = default);
 

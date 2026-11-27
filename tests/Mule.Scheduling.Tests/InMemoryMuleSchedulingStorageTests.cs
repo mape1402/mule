@@ -73,6 +73,49 @@ public sealed class InMemoryMuleSchedulingStorageTests
     }
 
     [Fact]
+    public async Task QueueOverlapClaimsOnlyTheOldestOccurrenceUntilItCompletes()
+    {
+        var storage = new InMemoryMuleSchedulingStorage();
+        var scheduleId = Ulid.NewUlid();
+        var first = CreateOccurrence("queue-first");
+        first.ScheduleId = scheduleId;
+        first.Overlap = MuleOverlapPolicy.Queue;
+        var second = CreateOccurrence("queue-second");
+        second.ScheduleId = scheduleId;
+        second.Overlap = MuleOverlapPolicy.Queue;
+        second.ScheduledOnUtc = first.ScheduledOnUtc.AddSeconds(1);
+        await storage.AddOccurrenceAsync(first);
+        await storage.AddOccurrenceAsync(second);
+
+        var claimed = Assert.Single(await storage.ClaimPendingOccurrencesAsync(Now.AddMinutes(1), "replica", 10, TimeSpan.FromMinutes(1)));
+        var actionId = Ulid.NewUlid();
+        await storage.MarkOccurrenceEnqueuedAsync(claimed.Id, claimed.ClaimToken!.Value, actionId, Now);
+        Assert.Empty(await storage.ClaimPendingOccurrencesAsync(Now.AddMinutes(1), "replica", 10, TimeSpan.FromMinutes(1)));
+
+        await storage.MarkOccurrenceCompletedAsync(first.Id, Now.AddMinutes(1));
+        Assert.Equal(second.Id, Assert.Single(await storage.ClaimPendingOccurrencesAsync(
+            Now.AddMinutes(1), "replica", 10, TimeSpan.FromMinutes(1))).Id);
+    }
+
+    [Fact]
+    public async Task CompletionWinsTheMaterializationRace()
+    {
+        var storage = new InMemoryMuleSchedulingStorage();
+        var occurrence = await storage.AddOccurrenceAsync(CreateOccurrence("fast-task"));
+        var claimed = Assert.Single(await storage.ClaimPendingOccurrencesAsync(Now, "replica", 1, TimeSpan.FromMinutes(1)));
+        var actionId = Ulid.NewUlid();
+
+        await storage.MarkOccurrenceRunningAsync(occurrence.Id, actionId, Now);
+        await storage.MarkOccurrenceCompletedAsync(occurrence.Id, Now);
+        Assert.True(await storage.MarkOccurrenceEnqueuedAsync(
+            occurrence.Id, claimed.ClaimToken!.Value, actionId, Now));
+
+        var stored = await storage.FindOccurrenceAsync(occurrence.Id);
+        Assert.Equal(MuleTaskOccurrenceStatus.Completed, stored.Status);
+        Assert.Equal(actionId, stored.ActionId);
+    }
+
+    [Fact]
     public async Task NamesAreIdempotentButCannotChangeTaskIdentity()
     {
         var storage = new InMemoryMuleSchedulingStorage();

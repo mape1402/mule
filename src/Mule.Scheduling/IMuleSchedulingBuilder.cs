@@ -56,9 +56,13 @@ public sealed class MuleSchedulingSettings
 
     public int OccurrenceBatchSize { get; set; } = 500;
 
+    public TimeSpan MaterializationRetryDelay { get; set; } = TimeSpan.FromSeconds(5);
+
     public string InstanceId { get; set; } = $"{Environment.MachineName}-{Environment.ProcessId}";
 
     public TimeSpan CompletedOccurrenceRetention { get; set; } = TimeSpan.FromDays(30);
+
+    public TimeSpan CleanupInterval { get; set; } = TimeSpan.FromHours(1);
 
     public int CleanupBatchSize { get; set; } = 500;
 }

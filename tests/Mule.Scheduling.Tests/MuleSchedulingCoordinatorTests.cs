@@ -1,0 +1,258 @@
+namespace Mule.Scheduling.Tests;
+
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Mule.Configuration;
+using Mule.Scheduling;
+
+public sealed class MuleSchedulingCoordinatorTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 11, 27, 18, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task DefaultSchedulesAreRegisteredAndDueWorkIsGenerated()
+    {
+        await using var provider = BuildProvider(scheduling => scheduling.AddTask<SuccessfulTask>(
+            MuleTaskName.From("cleanup.registered"),
+            options => options.Cron = "* * * * *"));
+        var coordinator = provider.GetRequiredService<MuleSchedulingCoordinator>();
+        var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
+
+        await coordinator.RegisterDefaultsAsync(default);
+        var schedule = await storage.FindScheduleAsync(MuleTaskName.From("cleanup.registered"));
+        Assert.Equal(MuleScheduleSource.Registration, schedule.Source);
+
+        provider.GetRequiredService<MutableTimeProvider>().Now = schedule.NextOccurrenceOnUtc!.Value;
+        Assert.Equal(1, await coordinator.GenerateDueOccurrencesAsync(default));
+        Assert.NotNull(await storage.GetNextOccurrenceOnUtcAsync(provider.GetRequiredService<MutableTimeProvider>().Now));
+    }
+
+    [Fact]
+    public async Task CatchUpIsBoundedByPolicyAndMaximumOccurrences()
+    {
+        await using var provider = BuildProvider();
+        var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
+        await storage.UpsertScheduleAsync(new MuleSchedule
+        {
+            Name = MuleTaskName.From("catch-up"),
+            TaskKey = SuccessfulTask.Key,
+            Cron = "* * * * *",
+            Misfire = MuleMisfirePolicy.CatchUp,
+            MaxCatchUpOccurrences = 10,
+            MaxOccurrences = 2,
+            NextOccurrenceOnUtc = Now.AddMinutes(-5),
+            CreatedOnUtc = Now.AddHours(-1),
+            UpdatedOnUtc = Now.AddHours(-1)
+        });
+
+        var generated = await provider.GetRequiredService<MuleSchedulingCoordinator>()
+            .GenerateDueOccurrencesAsync(default);
+        var first = Assert.Single(await storage.ClaimPendingOccurrencesAsync(Now, "reader", 10, TimeSpan.FromMinutes(1)));
+        await storage.MarkOccurrenceCompletedAsync(first.Id, Now);
+        var second = Assert.Single(await storage.ClaimPendingOccurrencesAsync(Now, "reader", 10, TimeSpan.FromMinutes(1)));
+        var schedule = await storage.FindScheduleAsync(MuleTaskName.From("catch-up"));
+
+        Assert.Equal(2, generated);
+        Assert.NotEqual(first.Id, second.Id);
+        Assert.Equal(MuleScheduleStatus.Completed, schedule.Status);
+        Assert.Null(schedule.NextOccurrenceOnUtc);
+    }
+
+    [Fact]
+    public async Task SkipMisfireAdvancesWithoutCreatingWork()
+    {
+        await using var provider = BuildProvider();
+        var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
+        await storage.UpsertScheduleAsync(CreateDueSchedule("skip", MuleMisfirePolicy.Skip));
+
+        Assert.Equal(0, await provider.GetRequiredService<MuleSchedulingCoordinator>().GenerateDueOccurrencesAsync(default));
+        Assert.Null(await storage.GetNextOccurrenceOnUtcAsync(Now));
+        Assert.True((await storage.FindScheduleAsync(MuleTaskName.From("skip"))).NextOccurrenceOnUtc > Now);
+    }
+
+    [Fact]
+    public async Task MaterializationUsesOneBatchAndLinksEveryAction()
+    {
+        var client = new RecordingClient();
+        await using var provider = BuildProvider(client: client);
+        var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
+        var first = await storage.AddOccurrenceAsync(CreateOccurrence("first"));
+        var second = await storage.AddOccurrenceAsync(CreateOccurrence("second"));
+
+        Assert.Equal(2, await provider.GetRequiredService<MuleSchedulingCoordinator>()
+            .MaterializePendingOccurrencesAsync(default));
+
+        Assert.Equal(2, Assert.Single(client.Batches).Count);
+        Assert.All(new[] { await storage.FindOccurrenceAsync(first.Id), await storage.FindOccurrenceAsync(second.Id) }, occurrence =>
+        {
+            Assert.Equal(MuleTaskOccurrenceStatus.Enqueued, occurrence.Status);
+            Assert.NotNull(occurrence.ActionId);
+        });
+    }
+
+    [Fact]
+    public async Task FailedBatchIsReleasedForAConfiguredRetry()
+    {
+        var client = new RecordingClient { Failure = new InvalidOperationException("storage unavailable") };
+        await using var provider = BuildProvider(client: client);
+        var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
+        var occurrence = await storage.AddOccurrenceAsync(CreateOccurrence("retry"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetRequiredService<MuleSchedulingCoordinator>()
+            .MaterializePendingOccurrencesAsync(default));
+
+        var stored = await storage.FindOccurrenceAsync(occurrence.Id);
+        Assert.Equal(MuleTaskOccurrenceStatus.Pending, stored.Status);
+        Assert.Equal(1, stored.MaterializationAttempts);
+        Assert.Equal(Now.AddSeconds(5), stored.NotBeforeUtc);
+        Assert.Contains("storage unavailable", stored.LastError);
+    }
+
+    [Fact]
+    public async Task InternalActionExecutesRegisteredTaskAndCompletesOccurrence()
+    {
+        var sink = new ExecutionSink();
+        await using var provider = BuildProvider(sink: sink);
+        var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
+        var occurrence = await storage.AddOccurrenceAsync(CreateOccurrence("execute"));
+        var actionId = Ulid.NewUlid();
+        var invocation = new MuleScheduledTaskInvocation(
+            occurrence.Id, occurrence.Name, occurrence.TaskKey, null, occurrence.ScheduledOnUtc);
+        var action = CreateDurableAction(actionId);
+        var context = new MuleActionContext<MuleScheduledTaskInvocation>(action, provider, invocation);
+
+        await ActivatorUtilities.CreateInstance<MuleScheduledTaskAction>(provider).ExecuteAsync(context, default);
+
+        Assert.Single(sink.Executions);
+        Assert.Equal(MuleTaskOccurrenceStatus.Completed, (await storage.FindOccurrenceAsync(occurrence.Id)).Status);
+    }
+
+    [Theory]
+    [InlineData(0, MuleTaskOccurrenceStatus.Enqueued)]
+    [InlineData(2, MuleTaskOccurrenceStatus.Failed)]
+    public async Task InternalActionKeepsRetriesActiveAndMarksExhaustion(int attempts, MuleTaskOccurrenceStatus expected)
+    {
+        await using var provider = BuildProvider(includeFailingTask: true);
+        var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
+        var occurrence = CreateOccurrence($"failure-{attempts}", FailingTask.Key);
+        occurrence = await storage.AddOccurrenceAsync(occurrence);
+        var action = CreateDurableAction(Ulid.NewUlid());
+        action.Attempts = attempts;
+        var context = new MuleActionContext<MuleScheduledTaskInvocation>(
+            action,
+            provider,
+            new(occurrence.Id, occurrence.Name, occurrence.TaskKey, null, occurrence.ScheduledOnUtc));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await ActivatorUtilities.CreateInstance<MuleScheduledTaskAction>(provider).ExecuteAsync(context, default));
+
+        var stored = await storage.FindOccurrenceAsync(occurrence.Id);
+        Assert.Equal(expected, stored.Status);
+        Assert.Contains("expected failure", stored.LastError);
+    }
+
+    private static ServiceProvider BuildProvider(
+        Action<IMuleSchedulingBuilder> configure = null,
+        RecordingClient client = null,
+        ExecutionSink sink = null,
+        bool includeFailingTask = false)
+    {
+        var services = new ServiceCollection();
+        var clock = new MutableTimeProvider { Now = Now };
+        services.AddSingleton(clock);
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddSingleton(sink ?? new ExecutionSink());
+        services.AddMule(mule =>
+        {
+            mule.Configure(settings => settings.MaxAttempts = 3);
+            mule.UseScheduling(scheduling =>
+            {
+                scheduling.AddTask<SuccessfulTask>();
+                if (includeFailingTask) scheduling.AddTask<FailingTask>();
+                configure?.Invoke(scheduling);
+            });
+        });
+        services.RemoveAll<IMuleClient>();
+        services.AddScoped<IMuleClient>(_ => client ?? new RecordingClient());
+        return services.BuildServiceProvider();
+    }
+
+    private static MuleSchedule CreateDueSchedule(string name, MuleMisfirePolicy misfire) => new()
+    {
+        Name = MuleTaskName.From(name),
+        TaskKey = SuccessfulTask.Key,
+        Cron = "* * * * *",
+        Misfire = misfire,
+        NextOccurrenceOnUtc = Now.AddMinutes(-5),
+        CreatedOnUtc = Now.AddHours(-1),
+        UpdatedOnUtc = Now.AddHours(-1)
+    };
+
+    private static MuleTaskOccurrence CreateOccurrence(string name, MuleTaskKey? key = null) => new()
+    {
+        Name = MuleTaskName.From(name),
+        TaskKey = key ?? SuccessfulTask.Key,
+        ScheduledOnUtc = Now,
+        NotBeforeUtc = Now,
+        CreatedOnUtc = Now,
+        UpdatedOnUtc = Now
+    };
+
+    private static DurableAction CreateDurableAction(Ulid id) => new()
+    {
+        Id = id,
+        Key = MuleScheduledTaskAction.Key,
+        Lane = MuleSettings.DefaultLane,
+        Status = DurableActionStatus.Locked,
+        CreatedOnUtc = Now
+    };
+
+    private sealed class MutableTimeProvider : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class RecordingClient : IMuleClient
+    {
+        public List<IReadOnlyCollection<MuleIntent>> Batches { get; } = [];
+        public Exception Failure { get; init; }
+
+        public ValueTask<Ulid> EnqueueAsync<TPayload>(ActionKey key, TPayload payload, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(Ulid.NewUlid());
+
+        public ValueTask<Ulid> EnqueueAsync<TPayload>(ActionKey key, TPayload payload, Action<EnqueueOptions> configure, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(Ulid.NewUlid());
+
+        public ValueTask<IReadOnlyCollection<Ulid>> EnqueueManyAsync(IEnumerable<MuleIntent> intents, CancellationToken cancellationToken = default)
+        {
+            var batch = intents.ToArray();
+            Batches.Add(batch);
+            if (Failure != null) throw Failure;
+            return ValueTask.FromResult<IReadOnlyCollection<Ulid>>(batch.Select(_ => Ulid.NewUlid()).ToArray());
+        }
+    }
+
+    private sealed class SuccessfulTask(ExecutionSink sink) : IMuleTask
+    {
+        public static MuleTaskKey Key => MuleTaskKey.From("tests.coordinator-success.v1");
+        public ValueTask ExecuteAsync(MuleTaskContext context, CancellationToken cancellationToken)
+        {
+            sink.Executions.Add(context);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class FailingTask : IMuleTask
+    {
+        public static MuleTaskKey Key => MuleTaskKey.From("tests.coordinator-failure.v1");
+        public ValueTask ExecuteAsync(MuleTaskContext context, CancellationToken cancellationToken)
+            => throw new InvalidOperationException("expected failure");
+    }
+
+    private sealed class ExecutionSink
+    {
+        public List<MuleTaskContext> Executions { get; } = [];
+    }
+}
