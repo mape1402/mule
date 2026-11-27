@@ -255,6 +255,7 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         var source = _db.Actions.AsNoTracking().AsQueryable();
         if (query.ServiceId is { } service) source = source.Where(x => x.ServiceId == service.Value);
         if (query.Environment is { } environment) source = source.Where(x => x.Environment == environment.Value);
+        if (query.SinceUtc is { } sinceUtc) source = source.Where(x => x.CreatedOnUtc >= sinceUtc);
         if (query.Status is { } status) source = source.Where(x => x.Status == status);
         if (query.OperationalStatus is { } operationalStatus)
         {
@@ -323,10 +324,24 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         return events.Select(ToEnvelope).ToArray();
     }
 
-    public async ValueTask<ControlPlaneDashboardSnapshot> GetDashboardAsync(
+    public ValueTask<ControlPlaneDashboardSnapshot> GetDashboardAsync(
         ServiceId? serviceId = null,
         EnvironmentId? environment = null,
         CancellationToken cancellationToken = default)
+        => GetDashboardCoreAsync(serviceId, environment, null, cancellationToken);
+
+    public ValueTask<ControlPlaneDashboardSnapshot> GetDashboardAsync(
+        ServiceId? serviceId,
+        EnvironmentId? environment,
+        DateTimeOffset sinceUtc,
+        CancellationToken cancellationToken = default)
+        => GetDashboardCoreAsync(serviceId, environment, sinceUtc, cancellationToken);
+
+    private async ValueTask<ControlPlaneDashboardSnapshot> GetDashboardCoreAsync(
+        ServiceId? serviceId,
+        EnvironmentId? environment,
+        DateTimeOffset? sinceUtc,
+        CancellationToken cancellationToken)
     {
         var actions = _db.Actions.AsNoTracking().AsQueryable();
         var agents = _db.Agents.AsNoTracking().AsQueryable();
@@ -343,6 +358,8 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
             agents = agents.Where(x => x.Environment == environmentId.Value);
             activity = activity.Where(x => x.Environment == environmentId.Value);
         }
+        if (sinceUtc is { } since)
+            actions = actions.Where(x => x.CreatedOnUtc >= since);
 
         var status = await actions.GroupBy(x => x.Status).Select(x => new { x.Key, Count = x.LongCount() }).ToListAsync(cancellationToken);
         var lanes = await actions.Where(x => x.Status == DurableActionStatus.Pending || x.Status == DurableActionStatus.Locked)
@@ -352,8 +369,32 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         var now = _timeProvider.GetUtcNow();
         var connectedSince = now.Subtract(Normalize(_options.AgentOfflineAfter, TimeSpan.FromMinutes(2)));
         var connected = await agents.LongCountAsync(x => x.LastSeenOnUtc >= connectedSince, cancellationToken);
-        var since = now.AddHours(-24);
-        var points = await activity.Where(x => x.BucketOnUtc >= since).OrderBy(x => x.BucketOnUtc).ToListAsync(cancellationToken);
+        var activitySince = sinceUtc ?? now.AddHours(-24);
+        var activityWindow = now - activitySince;
+        var bucketSize = sinceUtc == null
+            ? TimeSpan.FromMinutes(1)
+            : activityWindow <= TimeSpan.FromDays(2) ? TimeSpan.FromHours(1)
+            : activityWindow <= TimeSpan.FromDays(8) ? TimeSpan.FromHours(6)
+            : TimeSpan.FromDays(1);
+        var points = new SortedDictionary<DateTimeOffset, ActivityTotals>();
+        await foreach (var point in activity.Where(x => x.BucketOnUtc >= activitySince)
+            .OrderBy(x => x.BucketOnUtc)
+            .Select(x => new ControlPlaneActivityPoint(x.BucketOnUtc, x.Created, x.Completed, x.Failed, x.Cancelled))
+            .AsAsyncEnumerable()
+            .WithCancellation(cancellationToken))
+        {
+            var bucket = Truncate(point.BucketOnUtc, bucketSize);
+            points.TryGetValue(bucket, out var totals);
+            points[bucket] = totals.Add(point);
+        }
+
+        if (sinceUtc.HasValue && points.Count > 0)
+        {
+            var firstBucket = Truncate(activitySince, bucketSize);
+            var lastBucket = Truncate(now, bucketSize);
+            for (var bucket = firstBucket; bucket <= lastBucket; bucket = bucket.Add(bucketSize))
+                points.TryAdd(bucket, default);
+        }
 
         long Count(DurableActionStatus value) => status.FirstOrDefault(x => x.Key == value)?.Count ?? 0;
         return new ControlPlaneDashboardSnapshot
@@ -366,18 +407,34 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
             ConnectedInstances = connected,
             BacklogByLane = lanes.ToDictionary(x => x.Key ?? MuleSettings.DefaultLane, x => x.Count),
             FailuresByActionKey = failures.ToDictionary(x => x.Key, x => x.Count),
-            Activity = points.Select(x => new ControlPlaneActivityPoint(x.BucketOnUtc, x.Created, x.Completed, x.Failed, x.Cancelled)).ToArray()
+            Activity = points.Select(x => new ControlPlaneActivityPoint(
+                x.Key, x.Value.Created, x.Value.Completed, x.Value.Failed, x.Value.Cancelled)).ToArray()
         };
     }
 
-    public async ValueTask<IReadOnlyCollection<ControlPlaneAgentSummary>> GetAgentsAsync(
+    public ValueTask<IReadOnlyCollection<ControlPlaneAgentSummary>> GetAgentsAsync(
         ServiceId? serviceId = null,
         EnvironmentId? environment = null,
         CancellationToken cancellationToken = default)
+        => GetAgentsCoreAsync(serviceId, environment, null, cancellationToken);
+
+    public ValueTask<IReadOnlyCollection<ControlPlaneAgentSummary>> GetAgentsAsync(
+        ServiceId? serviceId,
+        EnvironmentId? environment,
+        DateTimeOffset sinceUtc,
+        CancellationToken cancellationToken = default)
+        => GetAgentsCoreAsync(serviceId, environment, sinceUtc, cancellationToken);
+
+    private async ValueTask<IReadOnlyCollection<ControlPlaneAgentSummary>> GetAgentsCoreAsync(
+        ServiceId? serviceId,
+        EnvironmentId? environment,
+        DateTimeOffset? sinceUtc,
+        CancellationToken cancellationToken)
     {
         var query = _db.Agents.AsNoTracking().AsQueryable();
         if (serviceId is { } service) query = query.Where(x => x.ServiceId == service.Value);
         if (environment is { } environmentId) query = query.Where(x => x.Environment == environmentId.Value);
+        if (sinceUtc is { } since) query = query.Where(x => x.LastSeenOnUtc >= since);
         var agents = await query.OrderByDescending(x => x.LastSeenOnUtc).ToListAsync(cancellationToken);
         return agents.Select(x => new ControlPlaneAgentSummary(
             ServiceId.From(x.ServiceId), EnvironmentId.From(x.Environment), InstanceId.From(x.InstanceId),
@@ -385,11 +442,25 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
             x.PendingJournalEntries, x.OldestJournalEntryOnUtc)).ToArray();
     }
 
-    public async ValueTask<IReadOnlyCollection<ControlPlaneCommandSummary>> GetCommandsAsync(
+    public ValueTask<IReadOnlyCollection<ControlPlaneCommandSummary>> GetCommandsAsync(
         int take = 100,
         CancellationToken cancellationToken = default)
+        => GetCommandsCoreAsync(take, null, cancellationToken);
+
+    public ValueTask<IReadOnlyCollection<ControlPlaneCommandSummary>> GetCommandsAsync(
+        int take,
+        DateTimeOffset sinceUtc,
+        CancellationToken cancellationToken = default)
+        => GetCommandsCoreAsync(take, sinceUtc, cancellationToken);
+
+    private async ValueTask<IReadOnlyCollection<ControlPlaneCommandSummary>> GetCommandsCoreAsync(
+        int take,
+        DateTimeOffset? sinceUtc,
+        CancellationToken cancellationToken)
     {
-        var commands = await _db.Commands.AsNoTracking().OrderByDescending(x => x.CreatedOnUtc)
+        var query = _db.Commands.AsNoTracking().AsQueryable();
+        if (sinceUtc is { } since) query = query.Where(x => x.CreatedOnUtc >= since);
+        var commands = await query.OrderByDescending(x => x.CreatedOnUtc)
             .Take(Math.Clamp(take, 1, 500)).ToListAsync(cancellationToken);
         var relatedIds = commands.Select(x => ReadUlid(x.Payload, "actionId")).Where(x => x.HasValue)
             .Select(x => x.Value).Distinct().ToArray();
@@ -412,6 +483,21 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
                 relatedActionId, relatedActionId.HasValue ? traceIds.GetValueOrDefault(relatedActionId.Value) : null,
                 relatedAction?.CorrelationId);
         }).ToArray();
+    }
+
+    private static DateTimeOffset Truncate(DateTimeOffset value, TimeSpan interval)
+    {
+        var ticks = value.UtcDateTime.Ticks;
+        return new DateTimeOffset(ticks - ticks % interval.Ticks, TimeSpan.Zero);
+    }
+
+    private readonly record struct ActivityTotals(long Created, long Completed, long Failed, long Cancelled)
+    {
+        public ActivityTotals Add(ControlPlaneActivityPoint point) => new(
+            Created + point.Created,
+            Completed + point.Completed,
+            Failed + point.Failed,
+            Cancelled + point.Cancelled);
     }
 
     private async ValueTask UpsertAgentAsync(ControlPlaneHeartbeat heartbeat, CancellationToken cancellationToken)

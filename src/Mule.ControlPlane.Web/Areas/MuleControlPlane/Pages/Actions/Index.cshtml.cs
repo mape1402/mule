@@ -13,17 +13,20 @@ public sealed class IndexModel : PageModel
     private readonly IControlPlaneCommandService _commands;
     private readonly MuleControlPlaneWebOptions _options;
     private readonly IAuthorizationService _authorization;
+    private readonly TimeProvider _timeProvider;
 
     public IndexModel(
         IControlPlaneQueryService queries,
         IControlPlaneCommandService commands,
         IOptions<MuleControlPlaneWebOptions> options,
-        IAuthorizationService authorization)
+        IAuthorizationService authorization,
+        TimeProvider timeProvider = null)
     {
         _queries = queries;
         _commands = commands;
         _options = options.Value;
         _authorization = authorization;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public string LiveHubPath => $"/{_options.RoutePrefix.Trim('/')}/live";
@@ -38,6 +41,7 @@ public sealed class IndexModel : PageModel
         string status = null,
         string lane = null,
         string actionKey = null,
+        int days = ControlPlaneTimeRange.DefaultDays,
         CancellationToken cancellationToken = default)
     {
         ControlPlaneActionStatus? parsed = null;
@@ -48,7 +52,10 @@ public sealed class IndexModel : PageModel
             Search: search,
             Lane: lane,
             ActionKey: actionKey,
-            OperationalStatus: parsed), cancellationToken);
+            OperationalStatus: parsed)
+        {
+            SinceUtc = ControlPlaneTimeRange.GetSinceUtc(days, _timeProvider)
+        }, cancellationToken);
         return new JsonResult(new
         {
             Items = result.Items.Select(ToJson),

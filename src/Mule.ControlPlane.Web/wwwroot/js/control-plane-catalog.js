@@ -7,8 +7,10 @@
     const search = root.querySelector('[data-grid-search]');
     const count = root.querySelector('[data-grid-count]');
     const statusButtons = [...root.querySelectorAll('[data-status-value]')];
+    const rangeButtons = [...root.querySelectorAll('[data-days]')];
     let rows = [];
     let status = '';
+    let days = 7;
     let compact = false;
     let request;
     let fitTimer;
@@ -176,7 +178,9 @@
         request?.abort();
         request = new AbortController();
         try {
-            const response = await fetch(root.dataset.source, {
+            const url = new URL(root.dataset.source, location.href);
+            url.searchParams.set('days', String(days));
+            const response = await fetch(url, {
                 headers: { Accept: 'application/json' },
                 signal: request.signal
             });
@@ -204,6 +208,13 @@
         status = button.dataset.statusValue;
         statusButtons.forEach(candidate => candidate.setAttribute('aria-pressed', String(candidate === button)));
         applyFilters();
+    }));
+    rangeButtons.forEach(button => button.addEventListener('click', () => {
+        const selectedDays = Number(button.dataset.days);
+        if (selectedDays === days) return;
+        days = selectedDays;
+        rangeButtons.forEach(candidate => candidate.setAttribute('aria-pressed', String(candidate === button)));
+        load();
     }));
     root.querySelector('[data-refresh]')?.addEventListener('click', load);
     root.querySelector('[data-density]')?.addEventListener('click', event => {
