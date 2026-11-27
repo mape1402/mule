@@ -18,6 +18,7 @@
     <ProjectReference Include="..\..\src\Mule.Governance\Mule.Governance.csproj" />
     <ProjectReference Include="..\..\src\Mule.Governance.ControlPlane\Mule.Governance.ControlPlane.csproj" />
     <ProjectReference Include="..\..\src\Mule.Governance.ControlPlane.Web\Mule.Governance.ControlPlane.Web.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Payloads\Mule.Payloads.csproj" />
     <ProjectReference Include="..\..\src\Mule.Recovery.ControlPlane\Mule.Recovery.ControlPlane.csproj" />
     <ProjectReference Include="..\..\src\Mule.Recovery.ControlPlane.Web\Mule.Recovery.ControlPlane.Web.csproj" />
     <ProjectReference Include="..\..\src\Mule.Scheduling\Mule.Scheduling.csproj" />

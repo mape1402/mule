@@ -65,6 +65,9 @@ builder.Services.AddMule(mule => mule
             policy.MaxConcurrency = 6;
             policy.CapacityRetryDelay = TimeSpan.FromMilliseconds(150);
         }))
+    .UsePayloads(payloads => payloads.For<CapturePayment>(
+        SampleActions.CapturePayment,
+        schema => schema.Contract("payments.capture").CurrentVersion(1)))
     .For<PaymentService, CapturePayment>(SampleActions.CapturePayment,
         (service, context, cancellationToken) => service.CaptureAsync(context, cancellationToken))
     .UseScheduling(scheduling => scheduling
@@ -176,8 +179,10 @@ public sealed class PaymentService
     public async ValueTask CaptureAsync(MuleActionContext<CapturePayment> context, CancellationToken cancellationToken)
     {
         await Task.Delay(Random.Shared.Next(150, 650), cancellationToken);
-        if ((context.Payload.Fail && DemoFailures.TryAdd(context.Payload.OrderId, 0))
-            || Random.Shared.Next(0, 20) == 0)
+        var shouldFail = context.Payload.Fail
+            ? DemoFailures.TryAdd(context.Payload.OrderId, 0)
+            : Random.Shared.Next(0, 20) == 0;
+        if (shouldFail)
             throw new InvalidOperationException($"The payment gateway rejected {context.Payload.OrderId}.");
     }
 }
