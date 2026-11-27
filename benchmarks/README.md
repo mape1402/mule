@@ -1,5 +1,45 @@
 # Mule Benchmarks
 
+## Scheduling End-to-End Load Test
+
+`Mule.Scheduling.LoadTests` runs two scheduler replicas against one shared SQLite database. It measures the complete path from typed enqueue through occurrence persistence, batched materialization, durable dispatch, dependency-injected task execution, and terminal persistence. The run fails if any occurrence is missing or executes more than once.
+
+```powershell
+dotnet run --project benchmarks/Mule.Scheduling.LoadTests/Mule.Scheduling.LoadTests.csproj `
+  -c Release -f net10.0 -- `
+  --actions 10000 `
+  --parallelism 32 `
+  --batch-size 250 `
+  --handler-delay-ms 5 `
+  --timeout-seconds 300
+```
+
+The SQLite harness is a portable regression workload, not a production database comparison. Use the same action count and task duration against the target provider before choosing deployment limits.
+
+Local validation on .NET 10.0.15 and Windows 11 with SQLite WAL, two replicas, 1,000 actions, and a 5 ms task delay. Execution time starts after enqueue completes. Results are environment-specific.
+
+| Parallelism | Batch | Enqueue | Execution | Throughput | Completed | Duplicates |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 100 | 6,343.4 ms | 15,084.6 ms | 66.3/s | 1,000 | 0 |
+| 32 | 250 | 3,461.1 ms | 13,878.5 ms | 72.1/s | 1,000 | 0 |
+
+The small gain after eight concurrent executions is expected for SQLite's single-writer architecture. The important regression guarantees are full terminal persistence, replica-safe claims, and zero duplicate task executions.
+
+## Scheduling API Microbenchmarks
+
+```powershell
+dotnet run --project benchmarks/Mule.Benchmarks/Mule.Benchmarks.csproj -c Release -f net10.0 -- --filter "*Scheduling*"
+```
+
+`SchedulingBenchmarks` isolates the cost and allocations of typed enqueue and recurring schedule upsert using the in-memory providers. It deliberately excludes background execution and database latency; use the load harness above for the full durable path.
+
+Local .NET 10 short run on Windows 11. Each reported operation is one typed request; results are environment-specific.
+
+| Operation | Mean | Allocation |
+| --- | ---: | ---: |
+| Enqueue typed task | 10.02 us | 1.82 KB |
+| Upsert recurring schedule | 13.04 us | 2.34 KB |
+
 ## CrowCast End-to-End Load Test
 
 `Mule.CrowCast.LoadTests` compares the complete durable workflow using two Mule replicas and shared SQL Server storage:
