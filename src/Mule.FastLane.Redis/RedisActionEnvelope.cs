@@ -14,6 +14,14 @@ internal sealed class RedisActionEnvelope
 
     public string PayloadType { get; set; }
 
+    public int PayloadVersion { get; set; } = 1;
+
+    public TenantKey? Tenant { get; set; }
+
+    public ResourceKey? Resource { get; set; }
+
+    public DateTimeOffset? DeadlineOnUtc { get; set; }
+
     public string Metadata { get; set; }
 
     public string CorrelationId { get; set; }
@@ -71,6 +79,10 @@ internal sealed class RedisActionEnvelope
             Lane = string.IsNullOrWhiteSpace(Lane) ? MuleSettings.DefaultLane : Lane,
             Payload = Payload,
             PayloadType = PayloadType,
+            PayloadVersion = PayloadVersion,
+            Tenant = Tenant,
+            Resource = Resource,
+            DeadlineOnUtc = DeadlineOnUtc,
             Metadata = Metadata,
             CorrelationId = CorrelationId,
             DeduplicationKey = DeduplicationKey,
@@ -97,6 +109,10 @@ internal sealed class RedisActionEnvelope
             Lane = string.IsNullOrWhiteSpace(action.Lane) ? MuleSettings.DefaultLane : action.Lane,
             Payload = action.Payload,
             PayloadType = action.PayloadType,
+            PayloadVersion = action.PayloadVersion,
+            Tenant = action.Tenant,
+            Resource = action.Resource,
+            DeadlineOnUtc = action.DeadlineOnUtc,
             Metadata = action.Metadata,
             CorrelationId = action.CorrelationId,
             DeduplicationKey = action.DeduplicationKey,

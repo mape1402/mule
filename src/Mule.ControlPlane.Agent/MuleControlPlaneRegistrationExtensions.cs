@@ -26,7 +26,7 @@ public static class MuleControlPlaneRegistrationExtensions
             services.TryAddSingleton<IControlPlaneAuthorizationPolicy, AllowControlPlaneAuthorizationPolicy>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IControlPlaneCommandHandler, CancelActionControlPlaneCommandHandler>());
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IControlPlaneCommandHandler, ReplayActionControlPlaneCommandHandler>());
-            services.Replace(ServiceDescriptor.Singleton<IMuleLifecycleObserver, ControlPlaneAgentLifecycleObserver>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IMuleLifecycleSubscriber, ControlPlaneAgentLifecycleObserver>());
             services.AddHostedService<ControlPlaneAgentHostedService>();
             configure(new ControlPlaneAgentBuilder(services));
         });

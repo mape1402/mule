@@ -4,7 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Mule.Lifecycle;
 
-internal sealed class ControlPlaneAgentLifecycleObserver : IMuleLifecycleObserver
+internal sealed class ControlPlaneAgentLifecycleObserver : IMuleLifecycleSubscriber
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly IControlPlaneJournal _journal;

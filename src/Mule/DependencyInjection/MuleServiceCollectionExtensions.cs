@@ -21,6 +21,7 @@ public static class MuleServiceCollectionExtensions
 
         services.AddOptions<MuleSettings>();
         services.TryAddSingleton<IMuleSerializer, JsonMuleSerializer>();
+        services.TryAddSingleton<IMulePayloadPipeline, DefaultMulePayloadPipeline>();
         services.TryAddSingleton<MuleRuntimeMetrics>();
         services.TryAddSingleton<MuleActionRegistry>();
         services.TryAddSingleton<IMuleActionRegistry>(provider => provider.GetRequiredService<MuleActionRegistry>());
@@ -33,7 +34,7 @@ public static class MuleServiceCollectionExtensions
         services.TryAddSingleton<IMulePendingWorkActivator, MulePendingWorkActivator>();
         services.TryAddSingleton<IMuleCommitNotifier, AmbientTransactionMuleCommitNotifier>();
         services.TryAddSingleton<IMuleReplayCommitNotifier, AmbientTransactionMuleReplayCommitNotifier>();
-        services.TryAddSingleton<IMuleLifecycleObserver, NullMuleLifecycleObserver>();
+        services.TryAddSingleton<IMuleLifecycleObserver, CompositeMuleLifecycleObserver>();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<IMuleClient, MuleClient>();
         services.TryAddScoped<IMuleCancellationService, MuleCancellationService>();
