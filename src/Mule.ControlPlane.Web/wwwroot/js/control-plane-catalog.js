@@ -7,10 +7,10 @@
     const search = root.querySelector('[data-grid-search]');
     const count = root.querySelector('[data-grid-count]');
     const statusButtons = [...root.querySelectorAll('[data-status-value]')];
-    const rangeButtons = [...root.querySelectorAll('[data-days]')];
+    const rangeButtons = [...root.querySelectorAll('[data-hours], [data-days]')];
     let rows = [];
     let status = '';
-    let days = 7;
+    let range = { unit: 'hours', value: 3 };
     let compact = false;
     let request;
     let fitTimer;
@@ -179,7 +179,7 @@
         request = new AbortController();
         try {
             const url = new URL(root.dataset.source, location.href);
-            url.searchParams.set('days', String(days));
+            url.searchParams.set(range.unit, String(range.value));
             const response = await fetch(url, {
                 headers: { Accept: 'application/json' },
                 signal: request.signal
@@ -210,9 +210,10 @@
         applyFilters();
     }));
     rangeButtons.forEach(button => button.addEventListener('click', () => {
-        const selectedDays = Number(button.dataset.days);
-        if (selectedDays === days) return;
-        days = selectedDays;
+        const unit = button.hasAttribute('data-hours') ? 'hours' : 'days';
+        const value = Number(button.dataset[unit]);
+        if (range.unit === unit && range.value === value) return;
+        range = { unit, value };
         rangeButtons.forEach(candidate => candidate.setAttribute('aria-pressed', String(candidate === button)));
         load();
     }));

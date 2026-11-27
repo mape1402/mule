@@ -28,10 +28,11 @@ public sealed class IndexModel : PageModel
         string serviceId = null,
         string environment = null,
         int days = ControlPlaneTimeRange.DefaultDays,
+        int? hours = null,
         CancellationToken cancellationToken = default)
         => new JsonResult(await _queries.GetDashboardAsync(
             string.IsNullOrWhiteSpace(serviceId) ? null : ServiceId.From(serviceId),
             string.IsNullOrWhiteSpace(environment) ? null : EnvironmentId.From(environment),
-            ControlPlaneTimeRange.GetSinceUtc(days, _timeProvider),
+            ControlPlaneTimeRange.GetSinceUtc(days, hours, _timeProvider),
             cancellationToken));
 }

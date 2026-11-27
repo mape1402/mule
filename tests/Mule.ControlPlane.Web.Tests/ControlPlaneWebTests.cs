@@ -63,7 +63,10 @@ public sealed partial class ControlPlaneWebTests
             }
             Assert.Contains("data-time-range", html, StringComparison.Ordinal);
             Assert.Contains("data-days=\"120\"", html, StringComparison.Ordinal);
+            Assert.Contains("data-hours=\"3\" aria-pressed=\"true\"", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-days=\"7\" aria-pressed=\"true\"", html, StringComparison.Ordinal);
         }
+
     }
 
     [Fact]
@@ -98,15 +101,20 @@ public sealed partial class ControlPlaneWebTests
         var actions = await File.ReadAllTextAsync(Path.Combine(webRoot, "js", "control-plane-actions.js"));
         var catalog = await File.ReadAllTextAsync(Path.Combine(webRoot, "js", "control-plane-catalog.js"));
         var live = await File.ReadAllTextAsync(Path.Combine(webRoot, "js", "control-plane-live.js"));
+        var icon = Path.Combine(webRoot, "images", "mule-icon.png");
 
         Assert.Contains("--ag-data-background-color:var(--z-surface", compactCss);
+        Assert.True(File.Exists(icon));
+        Assert.True(new FileInfo(icon).Length > 0);
+        Assert.Contains(".z-brand-mark{", compactCss);
+        Assert.Contains("images/mule-icon.png", compactCss);
         Assert.Contains("--ag-header-foreground-color:var(--z-text", compactCss);
         Assert.Contains(":root[data-zoorce-theme=\"dark\"].mcp-grid", compactCss);
         Assert.Contains("visualTheme()", dashboard);
         Assert.Contains("new MutationObserver(renderTheme)", dashboard);
         Assert.Contains("new ResizeObserver", dashboard);
-        Assert.Contains("url.searchParams.set('days', String(days))", dashboard);
-        Assert.Contains("data-days", dashboard);
+        Assert.Contains("url.searchParams.set(range.unit, String(range.value))", dashboard);
+        Assert.Contains("[data-hours], [data-days]", dashboard);
         Assert.Contains("showSymbol: activity.length === 1", dashboard);
         Assert.Contains("function activityLabel", dashboard);
         Assert.Contains("root.classList.remove('is-loading')", dashboard);
@@ -123,7 +131,7 @@ public sealed partial class ControlPlaneWebTests
         Assert.Contains("Attempt ${event.attempt", actions);
         Assert.Contains("grid.sizeColumnsToFit()", actions);
         Assert.Contains("dialog.showModal()", actions);
-        Assert.Contains("days: String(days)", actions);
+        Assert.Contains("query.set(range.unit, String(range.value))", actions);
         Assert.Contains("row.status !== 'Failed'", actions);
         Assert.Contains("row.status !== 'Pending'", actions);
         Assert.DoesNotContain("window.prompt", actions);
@@ -138,7 +146,8 @@ public sealed partial class ControlPlaneWebTests
         Assert.Contains("field: 'traceId'", catalog);
         Assert.Contains("relatedActionId", catalog);
         Assert.Contains("navigator.clipboard.writeText", catalog);
-        Assert.Contains("url.searchParams.set('days', String(days))", catalog);
+        Assert.Contains("url.searchParams.set(range.unit, String(range.value))", catalog);
+        Assert.Contains("let range = { unit: 'hours', value: 3 }", catalog);
         Assert.Contains(".z-main:has(>.mule-catalog-reference)", compactCatalogCss);
         Assert.Contains("grid-template-rows:autominmax(0,1fr)auto", compactCatalogCss);
         Assert.Contains(".z-main:has(>.mule-dashboard-reference)", compactDashboardCss);
@@ -173,9 +182,15 @@ public sealed partial class ControlPlaneWebTests
             "/operations/actions?handler=List&status=not-a-status");
         var normalizedRange = await application.GetTestClient().GetFromJsonAsync<JsonElement>(
             "/operations/actions?handler=List&days=999");
+        var hourlyRange = await application.GetTestClient().GetFromJsonAsync<JsonElement>(
+            "/operations/actions?handler=List&hours=1");
+        var hourlyDashboard = await application.GetTestClient().GetFromJsonAsync<JsonElement>(
+            "/operations?handler=Snapshot&hours=1");
         Assert.Single(filtered.GetProperty("items").EnumerateArray());
         Assert.Single(invalidStatus.GetProperty("items").EnumerateArray());
         Assert.Single(normalizedRange.GetProperty("items").EnumerateArray());
+        Assert.Single(hourlyRange.GetProperty("items").EnumerateArray());
+        Assert.Equal(1, hourlyDashboard.GetProperty("activity").EnumerateArray().Sum(point => point.GetProperty("created").GetInt32()));
     }
 
     [Fact]
@@ -312,10 +327,14 @@ public sealed partial class ControlPlaneWebTests
         var dashboard = await client.GetFromJsonAsync<JsonElement>("/operations?handler=Snapshot");
         var agents = await client.GetFromJsonAsync<JsonElement>("/operations/agents?handler=List");
         var commands = await client.GetFromJsonAsync<JsonElement>("/operations/commands?handler=List");
+        var recentAgents = await client.GetFromJsonAsync<JsonElement>("/operations/agents?handler=List&hours=3");
+        var recentCommands = await client.GetFromJsonAsync<JsonElement>("/operations/commands?handler=List&hours=3");
 
         Assert.Equal(1, dashboard.GetProperty("connectedInstances").GetInt64());
         Assert.Equal("billing-1", agents.GetProperty("items")[0].GetProperty("instanceId").GetString());
         Assert.Equal("CancelAction", commands.GetProperty("items")[0].GetProperty("kind").GetString());
+        Assert.Single(recentAgents.GetProperty("items").EnumerateArray());
+        Assert.Single(recentCommands.GetProperty("items").EnumerateArray());
     }
 
     [Fact]

@@ -30,23 +30,40 @@ public sealed class IndexModel : PageModel
         string serviceId = null,
         string environment = null,
         int days = SchedulingTimeRange.DefaultDays,
+        int? hours = null,
         CancellationToken cancellationToken = default)
     {
         ServiceId? service = string.IsNullOrWhiteSpace(serviceId) ? null : ServiceId.From(serviceId);
         EnvironmentId? environmentId = string.IsNullOrWhiteSpace(environment) ? null : EnvironmentId.From(environment);
         var normalizedDays = SchedulingTimeRange.Normalize(days);
-        var since = SchedulingTimeRange.GetSinceUtc(normalizedDays, _timeProvider);
+        var normalizedHours = SchedulingTimeRange.NormalizeHours(hours);
+        var now = _timeProvider.GetUtcNow();
+        var activityStart = GetActivityStart(now, normalizedDays, normalizedHours);
+        var since = activityStart;
         var snapshot = await _queries.GetDashboardAsync(since, service, environmentId, cancellationToken);
         var executions = await _queries.GetOccurrencesAsync(since, service, environmentId, cancellationToken: cancellationToken);
-        var activity = executions
-            .GroupBy(x => Bucket(x.Occurrence.CreatedOnUtc, normalizedDays))
-            .OrderBy(x => x.Key)
-            .Select(group => new
+        var activityByBucket = executions
+            .Select(x => x.Occurrence)
+            .Where(x => x.ScheduledOnUtc >= activityStart && x.ScheduledOnUtc <= now)
+            .GroupBy(x => Bucket(x.ScheduledOnUtc, normalizedDays, normalizedHours))
+            .ToDictionary(group => group.Key, group => new
             {
-                OnUtc = group.Key,
                 Scheduled = group.Count(),
-                Completed = group.Count(x => x.Occurrence.Status == MuleTaskOccurrenceStatus.Completed),
-                Failed = group.Count(x => x.Occurrence.Status is MuleTaskOccurrenceStatus.Failed or MuleTaskOccurrenceStatus.Faulted)
+                Completed = group.Count(x => x.Status == MuleTaskOccurrenceStatus.Completed),
+                Failed = group.Count(x => x.Status is MuleTaskOccurrenceStatus.Failed or MuleTaskOccurrenceStatus.Faulted)
+            });
+        var activity = Enumerable.Range(0, GetBucketCount(normalizedDays, normalizedHours))
+            .Select(index => AddBucket(activityStart, normalizedDays, normalizedHours, index))
+            .Select(onUtc =>
+            {
+                var hasValues = activityByBucket.TryGetValue(onUtc, out var values);
+                return new
+                {
+                    OnUtc = onUtc,
+                    Scheduled = hasValues ? values.Scheduled : 0,
+                    Completed = hasValues ? values.Completed : 0,
+                    Failed = hasValues ? values.Failed : 0
+                };
             })
             .ToArray();
         return new JsonResult(new
@@ -61,8 +78,31 @@ public sealed class IndexModel : PageModel
         });
     }
 
-    private static DateTimeOffset Bucket(DateTimeOffset value, int days)
-        => days == 1
-            ? new(value.Year, value.Month, value.Day, value.Hour, 0, 0, TimeSpan.Zero)
-            : new(value.Year, value.Month, value.Day, 0, 0, 0, TimeSpan.Zero);
+    private static DateTimeOffset Bucket(DateTimeOffset value, int days, int? hours)
+    {
+        var utcTicks = value.UtcDateTime.Ticks;
+        var interval = GetBucketSize(days, hours);
+        return new DateTimeOffset(utcTicks - utcTicks % interval.Ticks, TimeSpan.Zero);
+    }
+
+    private static DateTimeOffset GetActivityStart(DateTimeOffset now, int days, int? hours)
+    {
+        var lastBucket = Bucket(now, days, hours);
+        return AddBucket(lastBucket, days, hours, 1 - GetBucketCount(days, hours));
+    }
+
+    private static int GetBucketCount(int days, int? hours) => hours.HasValue ? 12 : days == 1 ? 24 : days;
+
+    private static DateTimeOffset AddBucket(DateTimeOffset value, int days, int? hours, int count)
+        => value.AddTicks(GetBucketSize(days, hours).Ticks * count);
+
+    private static TimeSpan GetBucketSize(int days, int? hours)
+        => hours switch
+        {
+            1 => TimeSpan.FromMinutes(5),
+            3 => TimeSpan.FromMinutes(15),
+            6 => TimeSpan.FromMinutes(30),
+            _ when days == 1 => TimeSpan.FromHours(1),
+            _ => TimeSpan.FromDays(1)
+        };
 }

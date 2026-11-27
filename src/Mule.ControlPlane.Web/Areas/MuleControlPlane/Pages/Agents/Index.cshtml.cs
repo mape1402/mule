@@ -13,12 +13,13 @@ public sealed class IndexModel(
     public void OnGet() { }
     public async Task<IActionResult> OnGetListAsync(
         int days = ControlPlaneTimeRange.DefaultDays,
+        int? hours = null,
         CancellationToken cancellationToken = default)
     {
         var items = await queries.GetAgentsAsync(
             serviceId: null,
             environment: null,
-            sinceUtc: ControlPlaneTimeRange.GetSinceUtc(days, timeProvider),
+            sinceUtc: ControlPlaneTimeRange.GetSinceUtc(days, hours, timeProvider),
             cancellationToken: cancellationToken);
         return new JsonResult(new
         {

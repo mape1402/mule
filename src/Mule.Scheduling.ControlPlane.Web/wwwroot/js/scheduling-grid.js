@@ -8,10 +8,10 @@
     const count = root.querySelector('[data-count]');
     const feedback = root.querySelector('[data-feedback]');
     const statusButtons = [...root.querySelectorAll('[data-status]')];
-    const rangeButtons = [...root.querySelectorAll('[data-days]')];
+    const rangeButtons = [...root.querySelectorAll('[data-hours], [data-days]')];
     let rows = [];
     let status = '';
-    let days = 7;
+    let range = { unit: 'hours', value: 3 };
     let compact = false;
     let request;
     let searchTimer;
@@ -213,7 +213,7 @@
         request = new AbortController();
         const url = new URL(root.dataset.source, window.location.href);
         if (search?.value.trim()) url.searchParams.set('search', search.value.trim());
-        if (kind === 'executions') url.searchParams.set('days', days);
+        if (kind === 'executions') url.searchParams.set(range.unit, range.value);
         root.classList.add('is-loading');
         try {
             const response = await fetch(url, { signal: request.signal, headers: { Accept: 'application/json' } });
@@ -351,7 +351,8 @@
         applyRows();
     }));
     rangeButtons.forEach(button => button.addEventListener('click', () => {
-        days = Number(button.dataset.days) || 7;
+        const unit = button.hasAttribute('data-hours') ? 'hours' : 'days';
+        range = { unit, value: Number(button.dataset[unit]) };
         rangeButtons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
         load();
     }));
