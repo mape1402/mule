@@ -143,6 +143,8 @@ public sealed class FastLaneInMemoryCoverageTests
         await storage.MarkFailedAsync(durableOnly.Id, "durable", now, null);
         Assert.Equal(1, await storage.CleanCompletedAsync(now, 10));
         Assert.NotNull(await storage.GetOldestCompletedOnUtcAsync());
+        Assert.Empty(await storage.ReadCleanupPartitionsAsync());
+        Assert.Equal(0, await storage.CleanAsync(new MuleCleanupRequest("Lane-A", DurableActionStatus.Completed, now, 1)));
         await storage.SaveChangesAsync();
 
         Assert.True(durable.MarkCompletedCalled);
@@ -177,6 +179,9 @@ public sealed class FastLaneInMemoryCoverageTests
         Assert.Equal(
             MuleCancellationOutcome.NotSupported,
             (await unsupportedStorage.CancelAsync(Ulid.NewUlid(), now)).Outcome);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unsupportedStorage.ReadCleanupPartitionsAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unsupportedStorage.CleanAsync(
+            new MuleCleanupRequest("default", DurableActionStatus.Completed, now, 1)));
 
         var supported = Substitute.For<IMuleDurableStorage, IMuleCancellationStorage>();
         var expected = new MuleCancellationResult(Ulid.NewUlid(), MuleCancellationOutcome.Cancelled, now);
@@ -302,9 +307,11 @@ public sealed class FastLaneInMemoryCoverageTests
         var bufferedComplete = CreateAction("buffered-complete", now.AddMinutes(-1));
         var bufferedFail = CreateAction("buffered-fail", now);
         var bufferedDefer = CreateAction("buffered-defer", now);
+        var bufferedPending = CreateAction("buffered-pending", now.AddMinutes(-3));
         buffer.TryAdd(bufferedComplete);
         buffer.TryAdd(bufferedFail);
         buffer.TryAdd(bufferedDefer);
+        buffer.TryAdd(bufferedPending);
         bufferedComplete = buffer.Lock(bufferedComplete.Id, TimeSpan.FromMinutes(1), now);
         bufferedFail = buffer.Lock(bufferedFail.Id, TimeSpan.FromMinutes(1), now);
         bufferedDefer = buffer.Lock(bufferedDefer.Id, TimeSpan.FromMinutes(1), now);
@@ -312,8 +319,9 @@ public sealed class FastLaneInMemoryCoverageTests
 
         var lanes = await storage.ReadPendingLanesAsync(TimeSpan.FromMinutes(1), now);
         Assert.Contains("durable", lanes);
-        Assert.Contains(await storage.ReadPendingCandidatesAsync("Lane-A", 0, 10, TimeSpan.FromMinutes(1), now),
-            x => x.Id == durableAction.Id);
+        var candidates = await storage.ReadPendingCandidatesAsync("Lane-A", 0, 10, TimeSpan.FromMinutes(1), now);
+        Assert.Contains(candidates, x => x.Id == durableAction.Id);
+        Assert.Contains(candidates, x => x.Id == bufferedPending.Id);
         Assert.Equal(bufferedComplete.Id, (await storage.FindActionAsync(bufferedComplete.Id)).Id);
         Assert.Equal(durableAction.Id, (await storage.FindActionAsync(durableAction.Id)).Id);
         Assert.Equal(MuleActionTransitionOutcome.Applied,
@@ -548,7 +556,7 @@ public sealed class FastLaneInMemoryCoverageTests
             LastError = status == DurableActionStatus.Failed ? "failed" : null
         };
 
-    private sealed class RecordingDurableStorage : IMuleDurableStorage, IMuleStateProjectionStorage
+    private sealed class RecordingDurableStorage : IMuleDurableStorage, IMuleStateProjectionStorage, IMuleCleanupStorage
     {
         public List<DurableAction> Added { get; } = new();
         public List<DurableAction> Pending { get; } = new();
@@ -609,6 +617,12 @@ public sealed class FastLaneInMemoryCoverageTests
 
         public Task<DateTimeOffset?> GetOldestCompletedOnUtcAsync(CancellationToken cancellationToken = default)
             => Task.FromResult<DateTimeOffset?>(DateTimeOffset.UtcNow);
+
+        public Task<IReadOnlyCollection<MuleCleanupPartition>> ReadCleanupPartitionsAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyCollection<MuleCleanupPartition>>([]);
+
+        public Task<int> CleanAsync(MuleCleanupRequest request, CancellationToken cancellationToken = default)
+            => Task.FromResult(0);
 
         public Task SaveChangesAsync(CancellationToken cancellationToken = default)
         {

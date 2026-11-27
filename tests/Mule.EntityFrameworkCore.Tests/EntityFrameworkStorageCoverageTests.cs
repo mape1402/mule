@@ -12,6 +12,7 @@ using Mule.EntityFrameworkCore.Internal;
 using System.Reflection;
 
 #pragma warning disable EF1001
+#pragma warning disable EF1002
 
 public sealed class EntityFrameworkStorageCoverageTests
 {
@@ -154,13 +155,17 @@ public sealed class EntityFrameworkStorageCoverageTests
         var completedA = CreateAction("cleanup-a", now.AddDays(-3), DurableActionStatus.Completed, completedOnUtc: now.AddDays(-2));
         var completedB = CreateAction("cleanup-b", now.AddDays(-3), DurableActionStatus.Completed, completedOnUtc: now.AddDays(-2));
         completedB.Lane = "Lane-B";
+        var completedRecent = CreateAction("cleanup-recent", now.AddMinutes(-2), DurableActionStatus.Completed, completedOnUtc: now.AddMinutes(-1));
+        var cancelled = CreateAction("cleanup-cancelled", now.AddDays(-4), DurableActionStatus.Cancelled);
+        cancelled.CancelledOnUtc = now.AddDays(-3);
+        cancelled.TerminalOnUtc = cancelled.CancelledOnUtc;
         var failed = CreateAction("cleanup-failed", now.AddDays(-4), DurableActionStatus.Failed);
         failed.TerminalOnUtc = now.AddDays(-3);
 
         using (var scope = host.Services.CreateScope())
         {
             var storage = scope.ServiceProvider.GetRequiredService<IMuleStorage>();
-            await storage.AddRangeAsync([completedA, completedB, failed]);
+            await storage.AddRangeAsync([completedA, completedB, completedRecent, cancelled, failed]);
             await storage.SaveChangesAsync();
             var replay = await scope.ServiceProvider.GetRequiredService<IMuleReplayStorage>().ScheduleAsync(
                 failed.Id,
@@ -187,6 +192,11 @@ public sealed class EntityFrameworkStorageCoverageTests
                 DurableActionStatus.Failed,
                 now.AddDays(-1),
                 10)));
+            Assert.Equal(1, await cleanup.CleanAsync(new MuleCleanupRequest(
+                "Lane-A",
+                DurableActionStatus.Cancelled,
+                now.AddDays(-1),
+                0)));
             await Assert.ThrowsAsync<ArgumentNullException>(() => cleanup.CleanAsync(null));
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => cleanup.CleanAsync(new MuleCleanupRequest(
                 "Lane-A",
@@ -200,12 +210,73 @@ public sealed class EntityFrameworkStorageCoverageTests
             var db = scope.ServiceProvider.GetRequiredService<TestDbContext>();
             Assert.False(await db.Set<DurableAction>().AnyAsync(x => x.Id == completedA.Id));
             Assert.True(await db.Set<DurableAction>().AnyAsync(x => x.Id == completedB.Id));
+            Assert.True(await db.Set<DurableAction>().AnyAsync(x => x.Id == completedRecent.Id));
+            Assert.False(await db.Set<DurableAction>().AnyAsync(x => x.Id == cancelled.Id));
             Assert.True(await db.Set<DurableAction>().AnyAsync(x => x.Id == failed.Id));
             var indexes = db.Model.FindEntityType(typeof(DurableAction)).GetIndexes();
             Assert.Contains(indexes, index => index.Properties.Select(x => x.Name).SequenceEqual(
                 [nameof(DurableAction.Status), nameof(DurableAction.TerminalOnUtc), nameof(DurableAction.Id)]));
             Assert.Contains(indexes, index => index.Properties.Select(x => x.Name).SequenceEqual(
                 [nameof(DurableAction.Lane), nameof(DurableAction.Status), nameof(DurableAction.TerminalOnUtc), nameof(DurableAction.Id)]));
+        }
+
+        TryDelete(databasePath);
+    }
+
+    [Fact]
+    public async Task Advanced_Cleanup_Should_Use_Every_Terminal_Timestamp_And_Replay_Branch()
+    {
+        using var host = CreateHost(out var databasePath);
+        await EnsureDatabaseAsync(host);
+        var now = DateTimeOffset.UtcNow;
+        var completedTimestamp = CreateAction(
+            "completed-timestamp",
+            now.AddDays(-4),
+            DurableActionStatus.Completed,
+            completedOnUtc: now.AddDays(-3));
+        completedTimestamp.TerminalOnUtc = null;
+        var cancelledTimestamp = CreateAction(
+            "cancelled-timestamp",
+            now.AddDays(-4),
+            DurableActionStatus.Cancelled);
+        cancelledTimestamp.TerminalOnUtc = null;
+        cancelledTimestamp.CancelledOnUtc = now.AddDays(-2);
+        var missingTimestamp = CreateAction(
+            "missing-timestamp",
+            now.AddDays(-4),
+            DurableActionStatus.Failed);
+        missingTimestamp.TerminalOnUtc = null;
+        var failedWithoutReplay = CreateAction(
+            "failed-without-replay",
+            now.AddDays(-4),
+            DurableActionStatus.Failed);
+        failedWithoutReplay.TerminalOnUtc = now.AddDays(-2);
+
+        using (var scope = host.Services.CreateScope())
+        {
+            var storage = scope.ServiceProvider.GetRequiredService<IMuleStorage>();
+            await storage.AddRangeAsync(
+                [completedTimestamp, cancelledTimestamp, missingTimestamp, failedWithoutReplay]);
+            await storage.SaveChangesAsync();
+        }
+
+        using (var scope = host.Services.CreateScope())
+        {
+            var cleanup = Assert.IsAssignableFrom<IMuleCleanupStorage>(scope.ServiceProvider.GetRequiredService<IMuleStorage>());
+
+            Assert.Equal(1, await cleanup.CleanAsync(new MuleCleanupRequest(
+                "Lane-A", DurableActionStatus.Completed, now.AddDays(-1), 10)));
+            Assert.Equal(1, await cleanup.CleanAsync(new MuleCleanupRequest(
+                "Lane-A", DurableActionStatus.Cancelled, now.AddDays(-1), 10)));
+            Assert.Equal(1, await cleanup.CleanAsync(new MuleCleanupRequest(
+                "Lane-A", DurableActionStatus.Failed, now.AddDays(-1), 10)));
+        }
+
+        using (var scope = host.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TestDbContext>();
+            Assert.True(await db.Set<DurableAction>().AnyAsync(x => x.Id == missingTimestamp.Id));
+            Assert.False(await db.Set<DurableAction>().AnyAsync(x => x.Id == failedWithoutReplay.Id));
         }
 
         TryDelete(databasePath);
@@ -255,7 +326,70 @@ public sealed class EntityFrameworkStorageCoverageTests
         Assert.Null(await storage.LockAsync(action.Id, TimeSpan.FromMinutes(1), now));
         Assert.Empty(db.ChangeTracker.Entries<DurableAction>().Where(x => x.State != EntityState.Unchanged));
 
+        db.ThrowConcurrency = false;
+        var persisted = await db.Set<DurableAction>().SingleAsync(x => x.Id == action.Id);
+        persisted.Status = DurableActionStatus.Completed;
+        persisted.Lane = MuleSettings.DefaultLane;
+        persisted.CompletedOnUtc = now.AddDays(-2);
+        persisted.TerminalOnUtc = persisted.CompletedOnUtc;
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        db.ThrowConcurrency = true;
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => storage.CleanAsync(new MuleCleanupRequest(
+            MuleSettings.DefaultLane,
+            DurableActionStatus.Completed,
+            now.AddDays(-1),
+            1)));
+
         await storage.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Storage_Should_Reconcile_Tracked_Concurrency_Conflicts_During_Cleanup_And_Projection()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<TrackedConcurrencyDbContext>()
+            .UseSqlite(connection)
+            .Options;
+        var db = new TrackedConcurrencyDbContext(options);
+        await db.Database.EnsureCreatedAsync();
+        var now = DateTimeOffset.UtcNow;
+        var cleanupAction = CreateAction(
+            "tracked-cleanup",
+            now.AddDays(-3),
+            DurableActionStatus.Completed,
+            completedOnUtc: now.AddDays(-2));
+        db.Add(cleanupAction);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var storage = new EntityFrameworkMuleStorage<TrackedConcurrencyDbContext>(
+            new FixedFactory<TrackedConcurrencyDbContext>(db),
+            new MuleRuntimeMetrics());
+
+        db.InjectConcurrencyConflict = true;
+        Assert.Equal(0, await storage.CleanAsync(new MuleCleanupRequest(
+            "Lane-A", DurableActionStatus.Completed, now.AddDays(-1), 10)));
+
+        var changed = CreateAction("projection-changed", now, DurableActionStatus.Locked, lockedOnUtc: now);
+        var unchanged = CreateAction("projection-unchanged", now, DurableActionStatus.Locked, lockedOnUtc: now);
+        db.AddRange(changed, unchanged);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var expectedToken = changed.ConcurrencyToken;
+        changed.ConcurrencyToken = Ulid.NewUlid();
+        db.InjectConcurrencyConflict = true;
+
+        var results = await storage.ProjectStateRangeAsync(
+        [
+            new MuleActionStateProjection(changed, expectedToken),
+            new MuleActionStateProjection(unchanged, unchanged.ConcurrencyToken)
+        ]);
+
+        Assert.Equal(MuleActionTransitionOutcome.LeaseLost,
+            results.Single(x => x.ActionId == changed.Id).Outcome);
+        Assert.Equal(MuleActionTransitionOutcome.Applied,
+            results.Single(x => x.ActionId == unchanged.Id).Outcome);
     }
 
     [Fact]
@@ -417,6 +551,9 @@ public sealed class EntityFrameworkStorageCoverageTests
         Assert.Throws<ArgumentNullException>(() => ((ModelBuilder)null).UseMuleModel());
         Assert.Throws<ArgumentNullException>(() => ((DbContextOptionsBuilder<TestDbContext>)null).UseMuleModel());
         Assert.Throws<ArgumentNullException>(() => new MuleEntityFrameworkOptions().ConfigureActions(null));
+        var entityFrameworkOptions = new MuleEntityFrameworkOptions();
+        Assert.Throws<ArgumentNullException>(() => entityFrameworkOptions.ConfigureLifecycleJournal(null));
+        Assert.Same(entityFrameworkOptions, entityFrameworkOptions.ConfigureLifecycleJournal(_ => { }));
         Assert.Throws<ArgumentNullException>(() => new MuleDbContextFactory<TestDbContext>(null, optionsBuilder.Options));
         Assert.Throws<ArgumentNullException>(() => new MuleDbContextFactory<TestDbContext>(provider, null));
     }
@@ -558,6 +695,34 @@ public sealed class EntityFrameworkStorageCoverageTests
                 ? throw new DbUpdateConcurrencyException("concurrency")
                 : base.SaveChangesAsync(cancellationToken);
     }
+
+    private sealed class TrackedConcurrencyDbContext : DbContext
+    {
+        public TrackedConcurrencyDbContext(DbContextOptions<TrackedConcurrencyDbContext> options)
+            : base(options)
+        {
+        }
+
+        public bool InjectConcurrencyConflict { get; set; }
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+            => modelBuilder.UseMuleModel();
+
+        public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            if (InjectConcurrencyConflict && ChangeTracker.Entries<DurableAction>()
+                    .Any(entry => entry.State is EntityState.Modified or EntityState.Deleted))
+            {
+                InjectConcurrencyConflict = false;
+                var entity = Model.FindEntityType(typeof(DurableAction));
+                var table = entity.GetTableName();
+                await Database.ExecuteSqlRawAsync($"DELETE FROM \"{table}\"", cancellationToken);
+            }
+
+            return await base.SaveChangesAsync(cancellationToken);
+        }
+    }
 }
 
 #pragma warning restore EF1001
+#pragma warning restore EF1002

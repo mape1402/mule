@@ -361,6 +361,12 @@ public sealed class RedisMuleTests : IAsyncLifetime
                 DurableActionStatus.Failed,
                 now.AddDays(-1),
                 10)));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => cleanup.CleanAsync(null));
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => cleanup.CleanAsync(new MuleCleanupRequest(
+                "lane-a",
+                DurableActionStatus.Pending,
+                now,
+                1)));
         }
 
         using (var scope = provider.CreateScope())

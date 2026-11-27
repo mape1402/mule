@@ -146,6 +146,51 @@ public sealed class DispatcherCoverageTests
     }
 
     [Fact]
+    public async Task Advanced_Cleanup_Should_Handle_Polling_NotDue_Yield_And_Unsupported_Storage()
+    {
+        var settings = new MuleSettings();
+        settings.Cleanup.IsConfigured = true;
+        new Mule.Configuration.MuleCleanupBuilder(settings.Cleanup)
+            .Polling()
+            .Every(TimeSpan.FromMinutes(1))
+            .Retain(DurableActionStatus.Completed, TimeSpan.FromDays(1))
+            .WithBatchSize(1)
+            .WithMaxBatchesPerCycle(2)
+            .YieldBetweenBatches(TimeSpan.FromMilliseconds(1));
+        var storage = new ScriptedStorage
+        {
+            CleanupPartitions =
+            [
+                new MuleCleanupPartition("future", DurableActionStatus.Completed, DateTimeOffset.UtcNow),
+                new MuleCleanupPartition("due", DurableActionStatus.Completed, DateTimeOffset.UtcNow.AddDays(-2))
+            ],
+            AdvancedCleanHandler = request => request.Lane == "due" ? 1 : 0
+        };
+        var dispatcher = new DispatcherFixture(settings, storage).Create();
+
+        await InvokeAsync(dispatcher, "CleanConfiguredAsync", true, CancellationToken.None);
+        Assert.DoesNotContain(storage.AdvancedCleanRequests, x => x.Lane == "future");
+        await InvokeAsync(dispatcher, "CleanConfiguredAsync", false, CancellationToken.None);
+        var calls = storage.AdvancedCleanRequests.Count;
+        await InvokeAsync(dispatcher, "CleanConfiguredAsync", false, CancellationToken.None);
+        Assert.Equal(calls, storage.AdvancedCleanRequests.Count);
+        Assert.True(Invoke<TimeSpan>(dispatcher, "GetNextCleanupPollingDelay") > TimeSpan.Zero);
+
+        var nextPolls = (Dictionary<string, DateTimeOffset>)typeof(MuleDispatcherHostedService)
+            .GetField("_nextCleanupPollingOnUtc", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(dispatcher);
+        foreach (var key in nextPolls.Keys.ToArray())
+            nextPolls[key] = DateTimeOffset.UtcNow.AddSeconds(-1);
+        Assert.Equal(TimeSpan.FromMilliseconds(1), Invoke<TimeSpan>(dispatcher, "GetNextCleanupPollingDelay"));
+
+        var unsupported = new DispatcherFixture(settings, new ScriptedStorageWithoutExecution()).Create();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            InvokeAsync(unsupported, "CleanConfiguredAsync", true, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            InvokeAsync<DateTimeOffset?>(unsupported, "GetNextConfiguredCleanupOnUtcAsync", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Keyed_Dispatch_Should_Release_Contended_And_Unclaimed_Keys()
     {
         var now = DateTimeOffset.UtcNow;

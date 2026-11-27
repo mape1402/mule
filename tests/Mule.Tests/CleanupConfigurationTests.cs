@@ -2,6 +2,8 @@ namespace Mule.Tests;
 
 using Mule.Configuration;
 using Mule.Dispatching;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 public sealed class CleanupConfigurationTests
 {
@@ -71,6 +73,54 @@ public sealed class CleanupConfigurationTests
     }
 
     [Fact]
+    public void Resolver_Should_Normalize_Invalid_Direct_Settings_And_Use_Global_Fallbacks()
+    {
+        var settings = new MuleSettings
+        {
+            CleanupMode = MuleCleanupMode.Scheduled,
+            CleanupInterval = TimeSpan.Zero,
+            CompletedRetention = TimeSpan.FromSeconds(-1),
+            CleanupBatchSize = 0
+        };
+        settings.Cleanup.IsConfigured = true;
+        settings.Cleanup.Interval = TimeSpan.Zero;
+        settings.Cleanup.BatchSize = 0;
+        settings.Cleanup.MaxBatchesPerCycle = 0;
+        settings.Cleanup.YieldBetweenBatches = TimeSpan.FromMilliseconds(-1);
+
+        var policy = MuleCleanupPolicyResolver.Resolve(
+            settings,
+            new MuleCleanupPartition(null, DurableActionStatus.Completed, DateTimeOffset.UtcNow));
+
+        Assert.Equal(MuleCleanupMode.Scheduled, MuleCleanupPolicyResolver.GetMode(settings));
+        Assert.Equal(MuleSettings.DefaultLane, policy.Lane);
+        Assert.Equal(TimeSpan.FromDays(1), policy.Retention);
+        Assert.Equal(TimeSpan.FromMinutes(10), policy.Interval);
+        Assert.Equal(1, policy.BatchSize);
+        Assert.Equal(1, policy.MaxBatchesPerCycle);
+        Assert.Equal(TimeSpan.Zero, policy.YieldBetweenBatches);
+        Assert.Equal(TimeSpan.FromMinutes(10), MuleCleanupPolicyResolver.GetDefaultInterval(settings));
+    }
+
+    [Fact]
+    public void Registration_Should_Expose_Advanced_Cleanup_Without_Breaking_Legacy_Overload()
+    {
+        var services = new ServiceCollection();
+        services.AddMule(mule => mule.UseCleanup(cleanup => cleanup
+            .Polling()
+            .Retain(DurableActionStatus.Completed, TimeSpan.FromHours(12))));
+        using var provider = services.BuildServiceProvider();
+        var settings = provider.GetRequiredService<IOptions<MuleSettings>>().Value;
+
+        Assert.True(settings.Cleanup.IsConfigured);
+        Assert.Equal(MuleCleanupMode.Polling, settings.Cleanup.Mode);
+        Assert.Equal(TimeSpan.FromHours(12), settings.Cleanup.Retentions[DurableActionStatus.Completed]);
+
+        var builder = new MuleRegistrationBuilder(new ServiceCollection(), new MuleActionRegistry());
+        Assert.Throws<ArgumentNullException>(() => builder.UseCleanup((Action<IMuleCleanupBuilder>)null));
+    }
+
+    [Fact]
     public void Builder_Should_Reject_Invalid_Policies()
     {
         var builder = new MuleCleanupBuilder(new MuleCleanupSettings());
@@ -85,6 +135,9 @@ public sealed class CleanupConfigurationTests
         Assert.Throws<ArgumentException>(() => builder.ForLane(" ", _ => { }));
         Assert.Throws<ArgumentNullException>(() => builder.ForLane("lane", null));
         Assert.Throws<ArgumentNullException>(() => new MuleCleanupBuilder(null));
+        Assert.Throws<ArgumentNullException>(() => new MuleLaneCleanupBuilder(null));
+
+        builder.Disabled().Polling();
 
         builder.ForLane("lane", lane =>
         {

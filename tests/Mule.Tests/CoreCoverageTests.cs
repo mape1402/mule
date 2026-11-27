@@ -107,7 +107,9 @@ public sealed class CoreCoverageTests
         Assert.Equal("dedupe", context.DeduplicationKey);
         Assert.Equal("elysium", context.Metadata["tenant"]);
         Assert.Same(services, context.Services);
-        Assert.Empty(new MuleActionContext(new DurableAction(), services).Metadata);
+        var emptyContext = new MuleActionContext(new DurableAction(), services);
+        Assert.Empty(emptyContext.Metadata);
+        Assert.Null(emptyContext.TraceId);
         Assert.Empty(new MuleActionContext(new DurableAction { Metadata = "null" }, services).Metadata);
         Assert.Empty(new MuleActionContext(new DurableAction { Metadata = "not-json" }, services).Metadata);
         Assert.Throws<ArgumentException>(() => context.DeferUntil(default, DeferralReason.From("invalid-date")));
@@ -201,6 +203,26 @@ public sealed class CoreCoverageTests
 
         using var metadata = JsonDocument.Parse(Assert.Single(storage.Actions).Metadata);
         Assert.Contains(activity.TraceId.ToHexString(), metadata.RootElement.GetProperty("traceparent").GetString());
+    }
+
+    [Fact]
+    public void TraceContext_Should_Handle_Missing_And_Invalid_Metadata()
+    {
+        Assert.Empty(MuleTraceContext.Capture(null, default(ActivityContext)));
+        Assert.Null(MuleTraceContext.Read(null));
+        Assert.Null(MuleTraceContext.Read(new Dictionary<string, string>()));
+        Assert.Null(MuleTraceContext.Read(new Dictionary<string, string>
+        {
+            ["traceparent"] = "invalid"
+        }));
+
+        var context = new ActivityContext(
+            ActivityTraceId.CreateRandom(),
+            ActivitySpanId.CreateRandom(),
+            ActivityTraceFlags.Recorded);
+        var metadata = MuleTraceContext.Capture(null, context);
+
+        Assert.Equal(context.TraceId, MuleTraceContext.Read(metadata)?.TraceId);
     }
 
     [Fact]
@@ -741,6 +763,51 @@ public sealed class CoreCoverageTests
         await running.CancelAsync();
 
         Assert.Contains("completed", probe.Values);
+    }
+
+    [Fact]
+    public async Task ActionExecutor_Should_Signal_Advanced_Cleanup_For_Terminal_Outcomes()
+    {
+        var storage = new RecordingStorage();
+        var registry = new MuleActionRegistry();
+        registry.Add(new MuleActionHandler<ServiceActionProbe, Payload>(
+            Key,
+            (_, context, _) => context.Payload.Value == "failed"
+                ? ValueTask.FromException(new InvalidOperationException("planned"))
+                : ValueTask.CompletedTask));
+        using var services = new ServiceCollection()
+            .AddSingleton<IMuleStorage>(storage)
+            .AddSingleton(registry)
+            .AddSingleton(new ServiceActionProbe())
+            .AddSingleton<IMuleSerializer, JsonMuleSerializer>()
+            .BuildServiceProvider();
+        var signal = new MuleSchedulerSignal();
+        var settings = new MuleSettings
+        {
+            CleanupMode = MuleCleanupMode.Polling,
+            MaxAttempts = 1,
+            MaxDegreeOfParallelism = 1
+        };
+        settings.Cleanup.IsConfigured = true;
+        settings.Cleanup.Mode = MuleCleanupMode.Scheduled;
+        settings.Cleanup.SetRetention(DurableActionStatus.Completed, TimeSpan.Zero);
+        settings.Cleanup.SetRetention(DurableActionStatus.Failed, TimeSpan.Zero);
+        var executor = new MuleActionExecutor(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            signal,
+            Options.Create(settings),
+            new MuleRuntimeMetrics(),
+            NullLogger<MuleActionExecutor>.Instance);
+
+        using var running = new CancellationTokenSource();
+        executor.Start(running.Token);
+        await executor.EnqueueAsync(CreateStoredAction("failed"));
+        await storage.Failed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await signal.WaitForCleanupAsync(CancellationToken.None);
+        await executor.EnqueueAsync(CreateStoredAction("completed-advanced"));
+        await storage.Completed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await signal.WaitForCleanupAsync(CancellationToken.None);
+        await running.CancelAsync();
     }
 
     [Fact]
