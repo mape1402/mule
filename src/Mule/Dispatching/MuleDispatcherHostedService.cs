@@ -18,6 +18,7 @@ internal sealed class MuleDispatcherHostedService : BackgroundService
     private readonly MuleRuntimeMetrics _metrics;
     private readonly ILogger<MuleDispatcherHostedService> _logger;
     private readonly Dictionary<string, DateTimeOffset> _nextLanePollingOnUtc = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTimeOffset> _nextCleanupPollingOnUtc = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, int> _candidateOffsets = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _keyedLaneScans = new(StringComparer.OrdinalIgnoreCase);
     private int _fairScheduleCursor;
@@ -77,7 +78,7 @@ internal sealed class MuleDispatcherHostedService : BackgroundService
         var recoveryWorker = _settings.RecoveryMode == MuleRecoveryMode.Scheduled
             ? RecoverPendingActionsOnScheduleAsync(stoppingToken)
             : RecoverPendingActionsByPollingAsync(stoppingToken);
-        var cleanupWorker = _settings.CleanupMode switch
+        var cleanupWorker = MuleCleanupPolicyResolver.GetMode(_settings) switch
         {
             MuleCleanupMode.Disabled => Task.CompletedTask,
             MuleCleanupMode.Scheduled => CleanCompletedOnScheduleAsync(stoppingToken),
@@ -182,7 +183,10 @@ internal sealed class MuleDispatcherHostedService : BackgroundService
         {
             try
             {
-                await CleanCompletedAsync(cancellationToken);
+                if (_settings.Cleanup.IsConfigured)
+                    await CleanConfiguredAsync(false, cancellationToken);
+                else
+                    await CleanCompletedAsync(cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -193,7 +197,7 @@ internal sealed class MuleDispatcherHostedService : BackgroundService
                 _logger.LogError(ex, "Mule cleanup dispatcher failed.");
             }
 
-            await Task.Delay(GetCleanupInterval(), cancellationToken);
+            await Task.Delay(GetNextCleanupPollingDelay(), cancellationToken);
         }
     }
 
@@ -203,8 +207,17 @@ internal sealed class MuleDispatcherHostedService : BackgroundService
         {
             try
             {
-                await CleanCompletedAsync(cancellationToken);
-                var nextCleanupOnUtc = await GetNextCleanupOnUtcAsync(cancellationToken);
+                DateTimeOffset? nextCleanupOnUtc;
+                if (_settings.Cleanup.IsConfigured)
+                {
+                    await CleanConfiguredAsync(true, cancellationToken);
+                    nextCleanupOnUtc = await GetNextConfiguredCleanupOnUtcAsync(cancellationToken);
+                }
+                else
+                {
+                    await CleanCompletedAsync(cancellationToken);
+                    nextCleanupOnUtc = await GetNextCleanupOnUtcAsync(cancellationToken);
+                }
                 await WaitForCleanupAsync(nextCleanupOnUtc, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -536,6 +549,101 @@ internal sealed class MuleDispatcherHostedService : BackgroundService
         var oldestCompletedOnUtc = await storage.GetOldestCompletedOnUtcAsync(cancellationToken);
         return oldestCompletedOnUtc?.Add(GetCompletedRetention());
     }
+
+    private async Task CleanConfiguredAsync(bool scheduled, CancellationToken cancellationToken)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var storage = scope.ServiceProvider.GetRequiredService<IMuleStorage>();
+        var cleanupStorage = storage as IMuleCleanupStorage
+            ?? throw new InvalidOperationException(
+                $"Advanced cleanup requires an IMuleCleanupStorage provider. '{storage.GetType().FullName}' does not support it.");
+        var now = DateTimeOffset.UtcNow;
+        var partitions = await cleanupStorage.ReadCleanupPartitionsAsync(cancellationToken);
+        var work = partitions
+            .Select(partition => new
+            {
+                Partition = partition,
+                Policy = MuleCleanupPolicyResolver.Resolve(_settings, partition)
+            })
+            .Where(x => x.Policy != null)
+            .OrderBy(x => x.Partition.OldestTerminalOnUtc.Add(x.Policy.Retention))
+            .ThenBy(x => x.Policy.Lane, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.Policy.Status)
+            .ToArray();
+
+        foreach (var item in work)
+        {
+            var policy = item.Policy;
+            var key = CleanupPolicyKey(policy.Lane, policy.Status);
+            if (scheduled)
+            {
+                if (item.Partition.OldestTerminalOnUtc.Add(policy.Retention) > now)
+                    continue;
+            }
+            else if (_nextCleanupPollingOnUtc.TryGetValue(key, out var nextPoll) && nextPoll > now)
+            {
+                continue;
+            }
+
+            var olderThanUtc = now.Subtract(policy.Retention);
+            var deleted = 0;
+            for (var batch = 0; batch < policy.MaxBatchesPerCycle; batch++)
+            {
+                var batchDeleted = await cleanupStorage.CleanAsync(
+                    new MuleCleanupRequest(policy.Lane, policy.Status, olderThanUtc, policy.BatchSize),
+                    cancellationToken);
+                deleted += batchDeleted;
+                if (batchDeleted < policy.BatchSize)
+                    break;
+                if (policy.YieldBetweenBatches > TimeSpan.Zero)
+                    await Task.Delay(policy.YieldBetweenBatches, cancellationToken);
+            }
+
+            if (!scheduled)
+                _nextCleanupPollingOnUtc[key] = now.Add(policy.Interval);
+            if (deleted > 0)
+            {
+                _logger.LogInformation(
+                    "Mule cleanup deleted {MuleCleanupCount} {MuleCleanupStatus} actions from lane {MuleLane}.",
+                    deleted,
+                    policy.Status,
+                    policy.Lane);
+            }
+        }
+    }
+
+    private async Task<DateTimeOffset?> GetNextConfiguredCleanupOnUtcAsync(CancellationToken cancellationToken)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var storage = scope.ServiceProvider.GetRequiredService<IMuleStorage>();
+        var cleanupStorage = storage as IMuleCleanupStorage
+            ?? throw new InvalidOperationException(
+                $"Advanced cleanup requires an IMuleCleanupStorage provider. '{storage.GetType().FullName}' does not support it.");
+        var partitions = await cleanupStorage.ReadCleanupPartitionsAsync(cancellationToken);
+        return partitions
+            .Select(partition => new
+            {
+                Partition = partition,
+                Policy = MuleCleanupPolicyResolver.Resolve(_settings, partition)
+            })
+            .Where(x => x.Policy != null)
+            .Select(x => (DateTimeOffset?)x.Partition.OldestTerminalOnUtc.Add(x.Policy.Retention))
+            .OrderBy(x => x)
+            .FirstOrDefault();
+    }
+
+    private TimeSpan GetNextCleanupPollingDelay()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var next = _nextCleanupPollingOnUtc.Count == 0
+            ? now.Add(MuleCleanupPolicyResolver.GetDefaultInterval(_settings))
+            : _nextCleanupPollingOnUtc.Values.Min();
+        var delay = next.Subtract(now);
+        return delay <= TimeSpan.Zero ? TimeSpan.FromMilliseconds(1) : delay;
+    }
+
+    private static string CleanupPolicyKey(string lane, DurableActionStatus status)
+        => $"{lane}\u001f{(int)status}";
 
     private async Task WaitForRecoveryAsync(DateTimeOffset? dueOnUtc, CancellationToken cancellationToken)
     {
