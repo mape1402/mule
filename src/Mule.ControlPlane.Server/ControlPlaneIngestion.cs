@@ -5,15 +5,18 @@ internal sealed class ControlPlaneIngestion : IControlPlaneIngestion
     private readonly IControlPlaneServerStore _store;
     private readonly IControlPlanePayloadSanitizer _sanitizer;
     private readonly IControlPlaneChangePublisher _changes;
+    private readonly IReadOnlyCollection<IControlPlaneEventProjector> _projectors;
 
     public ControlPlaneIngestion(
         IControlPlaneServerStore store,
         IControlPlanePayloadSanitizer sanitizer,
-        IControlPlaneChangePublisher changes)
+        IControlPlaneChangePublisher changes,
+        IEnumerable<IControlPlaneEventProjector> projectors = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _sanitizer = sanitizer ?? throw new ArgumentNullException(nameof(sanitizer));
         _changes = changes ?? throw new ArgumentNullException(nameof(changes));
+        _projectors = projectors?.ToArray() ?? Array.Empty<IControlPlaneEventProjector>();
     }
 
     public async ValueTask<ControlPlaneEventAck> IngestAsync(
@@ -48,6 +51,12 @@ internal sealed class ControlPlaneIngestion : IControlPlaneIngestion
             ? new ControlPlaneEventAck()
             : await _store.IngestAsync(agent, sanitized, cancellationToken);
 
+        foreach (var envelope in sanitized)
+        {
+            foreach (var projector in _projectors.Where(x => x.CanProject(envelope.PayloadType)))
+                await projector.ProjectAsync(envelope, cancellationToken);
+        }
+
         foreach (var group in sanitized.GroupBy(x => (x.Agent.ServiceId, x.Agent.Environment)))
         {
             await _changes.PublishAsync(
@@ -56,6 +65,10 @@ internal sealed class ControlPlaneIngestion : IControlPlaneIngestion
             await _changes.PublishAsync(
                 new ControlPlaneChange("dashboard", group.Key.ServiceId, group.Key.Environment),
                 cancellationToken);
+            if (group.Any(x => _projectors.Any(projector => projector.CanProject(x.PayloadType))))
+                await _changes.PublishAsync(
+                    new ControlPlaneChange("scheduling", group.Key.ServiceId, group.Key.Environment),
+                    cancellationToken);
         }
 
         return ack with { RejectedEventIds = ack.RejectedEventIds.Concat(rejected).Distinct().ToArray() };

@@ -14,5 +14,6 @@ public enum ControlPlaneEventKind
     ReplayAccepted = 9,
     ReplayRejected = 10,
     ReplayCompleted = 11,
-    ReplayFailed = 12
+    ReplayFailed = 12,
+    Extension = 100
 }

@@ -208,7 +208,7 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
         {
             using var scope = _scopeFactory.CreateScope();
             var handlers = scope.ServiceProvider.GetServices<IControlPlaneCommandHandler>()
-                .Where(handler => handler.Kind == command.Kind)
+                .Where(handler => handler.CanHandle(command))
                 .Take(2)
                 .ToArray();
             if (handlers.Length == 0)

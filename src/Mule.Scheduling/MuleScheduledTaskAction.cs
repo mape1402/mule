@@ -17,17 +17,20 @@ internal sealed class MuleScheduledTaskAction : IMuleAction<MuleScheduledTaskInv
     private readonly MuleTaskRegistry _registry;
     private readonly MuleSettings _settings;
     private readonly TimeProvider _timeProvider;
+    private readonly IReadOnlyCollection<IMuleSchedulingObserver> _observers;
 
     public MuleScheduledTaskAction(
         IMuleSchedulingStorage storage,
         MuleTaskRegistry registry,
         IOptions<MuleSettings> settings,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        IEnumerable<IMuleSchedulingObserver> observers = null)
     {
         _storage = storage ?? throw new ArgumentNullException(nameof(storage));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _settings = settings?.Value ?? throw new ArgumentNullException(nameof(settings));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _observers = observers?.ToArray() ?? Array.Empty<IMuleSchedulingObserver>();
     }
 
     public async ValueTask ExecuteAsync(
@@ -39,6 +42,7 @@ internal sealed class MuleScheduledTaskAction : IMuleAction<MuleScheduledTaskInv
         var taskKey = MuleTaskKey.From(invocation.TaskKey);
         var now = _timeProvider.GetUtcNow();
         await _storage.MarkOccurrenceRunningAsync(invocation.OccurrenceId, context.Id, now, cancellationToken);
+        await NotifyAsync(invocation.OccurrenceId, cancellationToken);
 
         try
         {
@@ -54,6 +58,7 @@ internal sealed class MuleScheduledTaskAction : IMuleAction<MuleScheduledTaskInv
                 invocation.OccurrenceId,
                 _timeProvider.GetUtcNow(),
                 cancellationToken);
+            await NotifyAsync(invocation.OccurrenceId, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -79,6 +84,7 @@ internal sealed class MuleScheduledTaskAction : IMuleAction<MuleScheduledTaskInv
                     now,
                     cancellationToken);
             }
+            await NotifyAsync(invocation.OccurrenceId, cancellationToken);
             throw;
         }
     }
@@ -90,5 +96,15 @@ internal sealed class MuleScheduledTaskAction : IMuleAction<MuleScheduledTaskInv
             ?? _settings.RetryPolicy?.MaxAttempts
             ?? (laneSettings?.MaxAttempts > 0 ? laneSettings.MaxAttempts : _settings.MaxAttempts);
         return Math.Max(1, configured);
+    }
+
+    private async ValueTask NotifyAsync(Ulid occurrenceId, CancellationToken cancellationToken)
+    {
+        var occurrence = await _storage.FindOccurrenceAsync(occurrenceId, cancellationToken);
+        if (occurrence == null) return;
+        await MuleSchedulingObservers.NotifyAsync(
+            _observers,
+            new(MuleSchedulingEventKind.OccurrenceChanged, _timeProvider.GetUtcNow(), Occurrence: occurrence),
+            cancellationToken);
     }
 }

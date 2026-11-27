@@ -10,19 +10,22 @@ internal sealed class MuleTaskScheduler : IMuleTaskScheduler
     private readonly IMuleSerializer _serializer;
     private readonly MuleSchedulingSignal _signal;
     private readonly TimeProvider _timeProvider;
+    private readonly IReadOnlyCollection<IMuleSchedulingObserver> _observers;
 
     public MuleTaskScheduler(
         IMuleSchedulingStorage storage,
         MuleTaskRegistry registry,
         IMuleSerializer serializer,
         MuleSchedulingSignal signal,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        IEnumerable<IMuleSchedulingObserver> observers = null)
     {
         _storage = storage ?? throw new ArgumentNullException(nameof(storage));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
         _signal = signal ?? throw new ArgumentNullException(nameof(signal));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _observers = observers?.ToArray() ?? Array.Empty<IMuleSchedulingObserver>();
     }
 
     public ValueTask<MuleTaskReceipt> EnqueueAsync<TTask>(
@@ -139,6 +142,10 @@ internal sealed class MuleTaskScheduler : IMuleTaskScheduler
             CreatedOnUtc = existing?.CreatedOnUtc ?? now,
             UpdatedOnUtc = now
         }, cancellationToken);
+        await MuleSchedulingObservers.NotifyAsync(
+            _observers,
+            new(MuleSchedulingEventKind.ScheduleChanged, now, Schedule: schedule),
+            cancellationToken);
         _signal.Signal();
         return new(schedule.Id, schedule.Name, schedule.Revision);
     }
@@ -171,6 +178,10 @@ internal sealed class MuleTaskScheduler : IMuleTaskScheduler
             CreatedOnUtc = now,
             UpdatedOnUtc = now
         }, cancellationToken);
+        await MuleSchedulingObservers.NotifyAsync(
+            _observers,
+            new(MuleSchedulingEventKind.OccurrenceChanged, now, Occurrence: occurrence),
+            cancellationToken);
         _signal.Signal();
         return new(occurrence.Id, occurrence.ActionId, occurrence.Name);
     }

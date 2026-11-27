@@ -64,6 +64,42 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
             return ValueTask.FromResult(_occurrences.TryGetValue(occurrenceId, out var value) ? Clone(value) : null);
     }
 
+    public ValueTask<MuleSchedule> UpdateScheduleStateAsync(
+        MuleTaskName name,
+        MuleScheduleStatus status,
+        DateTimeOffset? nextOccurrenceOnUtc,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            if (!_scheduleNames.TryGetValue(name, out var id))
+                throw new InvalidOperationException($"Schedule '{name}' was not found.");
+            var schedule = _schedules[id];
+            schedule.Status = status;
+            schedule.NextOccurrenceOnUtc = nextOccurrenceOnUtc;
+            schedule.UpdatedOnUtc = now;
+            schedule.Revision++;
+            schedule.ConcurrencyToken = Ulid.NewUlid();
+            return ValueTask.FromResult(Clone(schedule));
+        }
+    }
+
+    public ValueTask<bool> DeleteScheduleAsync(MuleTaskName name, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            if (!_scheduleNames.TryGetValue(name, out var id)) return ValueTask.FromResult(false);
+            if (_occurrences.Values.Any(x => x.ScheduleId == id && IsActive(x.Status)))
+                throw new InvalidOperationException($"Schedule '{name}' has active occurrences and cannot be deleted.");
+            _scheduleNames.Remove(name);
+            _schedules.Remove(id);
+            return ValueTask.FromResult(true);
+        }
+    }
+
     public ValueTask<IReadOnlyCollection<MuleSchedule>> ClaimDueSchedulesAsync(
         DateTimeOffset now,
         string owner,
