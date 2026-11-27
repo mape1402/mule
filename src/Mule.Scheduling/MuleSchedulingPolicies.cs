@@ -16,7 +16,10 @@ public enum MuleTaskOccurrenceStatus
     Enqueued = 3,
     Skipped = 4,
     Cancelled = 5,
-    Faulted = 6
+    Faulted = 6,
+    Running = 7,
+    Completed = 8,
+    Failed = 9
 }
 
 public enum MuleTaskOccurrenceSource { Schedule = 0, Enqueue = 1, Manual = 2, Misfire = 3 }
