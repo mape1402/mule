@@ -42,6 +42,7 @@ public sealed class IndexModel : PageModel
         string lane = null,
         string actionKey = null,
         int days = ControlPlaneTimeRange.DefaultDays,
+        int? hours = null,
         CancellationToken cancellationToken = default)
     {
         ControlPlaneActionStatus? parsed = null;
@@ -54,7 +55,7 @@ public sealed class IndexModel : PageModel
             ActionKey: actionKey,
             OperationalStatus: parsed)
         {
-            SinceUtc = ControlPlaneTimeRange.GetSinceUtc(days, _timeProvider)
+            SinceUtc = ControlPlaneTimeRange.GetSinceUtc(days, hours, _timeProvider)
         }, cancellationToken);
         return new JsonResult(new
         {

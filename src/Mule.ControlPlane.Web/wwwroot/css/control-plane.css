@@ -1,3 +1,10 @@
+.z-brand-mark {
+    overflow: hidden;
+    background: #f7faf9 url('/_content/Mule.DurableActions.ControlPlane.Web/images/mule-icon.png') center / 32px 32px no-repeat;
+    color: transparent;
+    font-size: 0;
+}
+
 .mcp-dashboard,
 .mcp-catalog {
     display: grid;

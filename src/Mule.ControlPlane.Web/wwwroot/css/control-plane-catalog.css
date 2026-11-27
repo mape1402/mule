@@ -335,4 +335,9 @@ body:has(.mule-catalog-reference) {
     .mule-catalog-tabs {
         overflow-x: auto;
     }
+
+    .mule-catalog-toolbar-end {
+        width: 100%;
+        overflow-x: auto;
+    }
 }

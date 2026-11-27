@@ -371,8 +371,12 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         var connected = await agents.LongCountAsync(x => x.LastSeenOnUtc >= connectedSince, cancellationToken);
         var activitySince = sinceUtc ?? now.AddHours(-24);
         var activityWindow = now - activitySince;
+        var rangeTolerance = TimeSpan.FromMinutes(1);
         var bucketSize = sinceUtc == null
             ? TimeSpan.FromMinutes(1)
+            : activityWindow <= TimeSpan.FromHours(1) + rangeTolerance ? TimeSpan.FromMinutes(5)
+            : activityWindow <= TimeSpan.FromHours(3) + rangeTolerance ? TimeSpan.FromMinutes(15)
+            : activityWindow <= TimeSpan.FromHours(6) + rangeTolerance ? TimeSpan.FromMinutes(30)
             : activityWindow <= TimeSpan.FromDays(2) ? TimeSpan.FromHours(1)
             : activityWindow <= TimeSpan.FromDays(8) ? TimeSpan.FromHours(6)
             : TimeSpan.FromDays(1);

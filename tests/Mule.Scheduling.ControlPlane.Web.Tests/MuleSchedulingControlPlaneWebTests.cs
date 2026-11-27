@@ -38,6 +38,11 @@ public sealed partial class MuleSchedulingControlPlaneWebTests
             Assert.Contains("Scheduling", html);
             Assert.Contains("/_content/Mule.DurableActions.Scheduling.ControlPlane.Web/", html);
             Assert.Contains("zoorce", html, StringComparison.OrdinalIgnoreCase);
+            if (path is "/operations/scheduling" or "/operations/scheduling/executions")
+            {
+                Assert.Contains("data-hours=\"3\" aria-pressed=\"true\"", html, StringComparison.Ordinal);
+                Assert.DoesNotContain("data-days=\"7\" aria-pressed=\"true\"", html, StringComparison.Ordinal);
+            }
         }
     }
 
@@ -56,7 +61,14 @@ public sealed partial class MuleSchedulingControlPlaneWebTests
 
         Assert.Equal(1, dashboard.GetProperty("activeSchedules").GetInt32());
         Assert.Equal(1, dashboard.GetProperty("failedOccurrences").GetInt32());
-        Assert.Single(dashboard.GetProperty("activity").EnumerateArray());
+        var dailyActivity = dashboard.GetProperty("activity").EnumerateArray().ToArray();
+        Assert.Equal(7, dailyActivity.Length);
+        Assert.Equal(new DateTimeOffset(Now.UtcDateTime.Date.AddDays(-6), TimeSpan.Zero),
+            dailyActivity[0].GetProperty("onUtc").GetDateTimeOffset());
+        Assert.Equal(new DateTimeOffset(Now.UtcDateTime.Date, TimeSpan.Zero),
+            dailyActivity[^1].GetProperty("onUtc").GetDateTimeOffset());
+        Assert.Equal(1, dailyActivity[^1].GetProperty("scheduled").GetInt32());
+        Assert.Equal(1, dailyActivity[^1].GetProperty("failed").GetInt32());
         var schedule = Assert.Single(schedules.EnumerateArray());
         Assert.Equal("orders", schedule.GetProperty("serviceId").GetString());
         Assert.Equal("invoice.hourly", schedule.GetProperty("name").GetString());
@@ -69,8 +81,41 @@ public sealed partial class MuleSchedulingControlPlaneWebTests
             "/operations/scheduling?handler=Snapshot&days=1&serviceId=orders&environment=test");
         var normalized = await client.GetFromJsonAsync<JsonElement>(
             "/operations/scheduling/executions?handler=List&days=2&serviceId=orders&environment=test");
-        Assert.Single(hourly.GetProperty("activity").EnumerateArray());
+        var hourlyActivity = hourly.GetProperty("activity").EnumerateArray().ToArray();
+        Assert.Equal(24, hourlyActivity.Length);
+        Assert.Equal(Now.AddHours(-23), hourlyActivity[0].GetProperty("onUtc").GetDateTimeOffset());
+        Assert.Equal(Now, hourlyActivity[^1].GetProperty("onUtc").GetDateTimeOffset());
+        Assert.Equal(1, hourlyActivity[^1].GetProperty("scheduled").GetInt32());
         Assert.Single(normalized.EnumerateArray());
+
+        foreach (var days in new[] { 30, 90, 120 })
+        {
+            var ranged = await client.GetFromJsonAsync<JsonElement>(
+                $"/operations/scheduling?handler=Snapshot&days={days}");
+            Assert.Equal(days, ranged.GetProperty("activity").GetArrayLength());
+        }
+
+        var defaultRange = await client.GetFromJsonAsync<JsonElement>(
+            "/operations/scheduling?handler=Snapshot&days=2");
+        Assert.Equal(7, defaultRange.GetProperty("activity").GetArrayLength());
+
+        foreach (var range in new[] { (Hours: 1, Minutes: 5), (Hours: 3, Minutes: 15), (Hours: 6, Minutes: 30) })
+        {
+            var ranged = await client.GetFromJsonAsync<JsonElement>(
+                $"/operations/scheduling?handler=Snapshot&hours={range.Hours}");
+            var activity = ranged.GetProperty("activity").EnumerateArray().ToArray();
+            Assert.Equal(12, activity.Length);
+            Assert.Equal(Now.AddMinutes(-range.Minutes * 11), activity[0].GetProperty("onUtc").GetDateTimeOffset());
+            Assert.Equal(Now, activity[^1].GetProperty("onUtc").GetDateTimeOffset());
+            Assert.Equal(1, activity[^1].GetProperty("scheduled").GetInt32());
+        }
+
+        var hourlyExecutions = await client.GetFromJsonAsync<JsonElement>(
+            "/operations/scheduling/executions?handler=List&hours=1");
+        var invalidHourlyRange = await client.GetFromJsonAsync<JsonElement>(
+            "/operations/scheduling?handler=Snapshot&hours=2&days=30");
+        Assert.Single(hourlyExecutions.EnumerateArray());
+        Assert.Equal(30, invalidHourlyRange.GetProperty("activity").GetArrayLength());
     }
 
     [Fact]
@@ -254,11 +299,25 @@ public sealed partial class MuleSchedulingControlPlaneWebTests
         Assert.Contains("mule:control-plane:changed", grid);
         Assert.Contains("mule:control-plane:changed", dashboard);
         Assert.Contains("new MutationObserver", dashboard);
+        Assert.Contains("boundaryGap: false", dashboard);
+        Assert.Contains("hideOverlap: true", dashboard);
+        Assert.Contains("minute: '2-digit'", dashboard);
+        Assert.Contains("areaStyle: index === 0", dashboard);
+        Assert.Contains("showSymbol: points.length === 1", dashboard);
+        Assert.DoesNotContain("type: 'bar'", dashboard);
+        Assert.Contains("[data-hours], [data-days]", grid);
+        Assert.Contains("url.searchParams.set(range.unit, range.value)", grid);
+        Assert.Contains("[data-hours], [data-days]", dashboard);
+        Assert.Contains("url.searchParams.set(range.unit, range.value)", dashboard);
+        Assert.Contains("let range = { unit: 'hours', value: 3 }", grid);
+        Assert.Contains("let range = { unit: 'hours', value: 3 }", dashboard);
         Assert.DoesNotContain("setInterval", grid);
         Assert.DoesNotContain("setInterval", dashboard);
         Assert.Contains("height:calc(100dvh-var(--z-topbar-height,52px))", css);
         Assert.Contains("grid-template-rows:autominmax(0,1fr)auto", css);
         Assert.Contains(":root[data-zoorce-theme=\"dark\"]#muleSchedulingGrid", css);
+        Assert.Contains(".mule-scheduling-dialog{position:fixed;inset:0", css);
+        Assert.Contains(".mule-scheduling-details{inset:var(--z-topbar-height,56px)00auto", css);
     }
 
     private static async Task<WebApplication> CreateApplicationAsync(

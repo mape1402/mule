@@ -468,7 +468,12 @@
 }
 
 .mule-scheduling-dialog {
+    position: fixed;
+    inset: 0;
     width: min(430px, calc(100vw - 24px));
+    max-height: calc(100dvh - 32px);
+    margin: auto;
+    overflow: auto;
     padding: 0;
     border: 1px solid var(--mule-scheduling-border);
     border-radius: 8px;
@@ -504,12 +509,14 @@
 .mule-scheduling-dialog label { margin: 0; padding: 0 13px; font-size: 11px; }
 .mule-scheduling-dialog label { display: grid; gap: 5px; }
 .mule-scheduling-dialog textarea {
+    box-sizing: border-box;
     width: 100%;
     resize: vertical;
     border: 1px solid var(--mule-scheduling-border);
     border-radius: 6px;
     background: var(--mule-scheduling-canvas);
     color: var(--mule-scheduling-text);
+    font: inherit;
 }
 .mule-scheduling-dialog-error { color: var(--z-danger, #c12c3f); }
 .mule-scheduling-dialog footer button {
@@ -528,11 +535,30 @@
 }
 .mule-scheduling-dialog footer button.danger { background: var(--z-danger, #c12c3f); }
 
+.mule-scheduling-details {
+    inset: var(--z-topbar-height, 56px) 0 0 auto;
+    width: min(480px, calc(100vw - 24px));
+    height: auto;
+    max-height: none;
+    margin: 0;
+    border-top: 0;
+    border-right: 0;
+    border-bottom: 0;
+    border-radius: 0;
+}
+
+.mule-scheduling-details[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
 .mule-scheduling-details dl {
     display: grid;
     grid-template-columns: 105px minmax(0, 1fr);
+    align-content: start;
     gap: 9px 12px;
     margin: 0;
+    overflow: auto;
     padding: 4px 13px 13px;
 }
 
@@ -600,6 +626,7 @@
     .mule-scheduling-search { width: 100%; }
     .mule-scheduling-tabs { max-width: 100%; overflow-x: auto; }
     .mule-scheduling-grid-tools { width: 100%; margin-left: 0; justify-content: flex-end; }
+    .mule-scheduling-grid-tools .mule-time-range { max-width: 100%; overflow-x: auto; }
 }
 
 @media (max-width: 520px) {
@@ -607,4 +634,5 @@
     .mule-scheduling-metric { border-right: 0; border-bottom: 1px solid var(--mule-scheduling-border); }
     .mule-scheduling-metric:nth-child(odd) { border-right: 1px solid var(--mule-scheduling-border); }
     .mule-scheduling-metric:nth-last-child(-n+2) { border-bottom: 0; }
+    .mule-scheduling-details { width: 100%; border-left: 0; }
 }

@@ -12,9 +12,13 @@
         <div><span class="mule-scheduling-kicker">Scheduling</span><h1>Task operations</h1><p>Durable schedules and their recent executions across connected services.</p></div>
         <div class="mule-scheduling-tools">
             <div class="mule-time-range" data-time-range role="group" aria-label="Scheduling dashboard time range">
+                @foreach (var hours in new[] { 1, 3, 6 })
+                {
+                    <button type="button" data-hours="@hours" aria-pressed="@(hours == 3 ? "true" : "false")">@hours.ToString()h</button>
+                }
                 @foreach (var days in new[] { 1, 7, 30, 90, 120 })
                 {
-                    <button type="button" data-days="@days" aria-pressed="@(days == 7 ? "true" : "false")">@days.ToString()d</button>
+                    <button type="button" data-days="@days" aria-pressed="false">@days.ToString()d</button>
                 }
             </div>
             <button type="button" class="mule-scheduling-icon" data-refresh title="Refresh dashboard" aria-label="Refresh dashboard"><i class="bi bi-arrow-clockwise"></i></button>
@@ -39,7 +43,7 @@
     </section>
     <section class="mule-scheduling-charts" aria-label="Scheduling charts">
         <article class="mule-scheduling-panel mule-scheduling-activity">
-            <header><div><h2>Execution activity</h2><p>Scheduled, completed, and failed occurrences.</p></div><span data-range-label>7d</span></header>
+            <header><div><h2>Execution activity</h2><p>Scheduled workload and its outcomes by scheduled time.</p></div><span data-range-label>3h</span></header>
             <div id="muleSchedulingActivity" aria-label="Scheduling execution activity"></div>
             <div class="mule-scheduling-chart-skeleton" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
         </article>

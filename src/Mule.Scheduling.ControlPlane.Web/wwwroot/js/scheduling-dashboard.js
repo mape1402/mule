@@ -1,25 +1,82 @@
 (() => {
     const root = document.querySelector('[data-scheduling-dashboard]');
     if (!root || !window.echarts) return;
-    const rangeButtons = [...root.querySelectorAll('[data-days]')];
+    const rangeButtons = [...root.querySelectorAll('[data-hours], [data-days]')];
     const activityHost = root.querySelector('#muleSchedulingActivity');
     const statusHost = root.querySelector('#muleSchedulingStatus');
     const activity = echarts.init(activityHost);
     const status = echarts.init(statusHost);
-    let days = 7;
+    let range = { unit: 'hours', value: 3 };
     let request;
     let liveTimer;
 
     const color = (name, fallback) => getComputedStyle(root).getPropertyValue(name).trim() || fallback;
-    const axis = () => color('--z-muted', '#665d72');
+    const muted = () => color('--z-muted', '#665d72');
     const border = () => color('--z-border', '#ded8e8');
     const text = () => color('--z-text', '#211a2b');
+
+    function visualTheme() {
+        return {
+            text: text(),
+            muted: muted(),
+            border: border(),
+            surface: color('--z-elevated', '#fff'),
+            primary: color('--z-primary', '#7c3aed'),
+            success: color('--z-success', '#16845b'),
+            danger: color('--z-danger', '#c12c3f')
+        };
+    }
+
+    function baseOption(colors) {
+        return {
+            animationDuration: 350,
+            textStyle: { color: colors.text, fontFamily: 'Inter, Segoe UI, sans-serif', fontSize: 9 },
+            tooltip: {
+                trigger: 'axis',
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                textStyle: { color: colors.text, fontSize: 9 },
+                extraCssText: 'box-shadow:0 8px 24px rgba(0,0,0,.12);border-radius:7px;'
+            }
+        };
+    }
+
+    function chartAxis(colors) {
+        return {
+            axisLabel: { color: colors.muted, fontSize: 8, hideOverlap: true },
+            axisLine: { lineStyle: { color: colors.border } },
+            axisTick: { show: false },
+            splitLine: { lineStyle: { color: colors.border, opacity: .58 } }
+        };
+    }
+
+    function emptyOption(colors, message) {
+        return {
+            ...baseOption(colors),
+            title: {
+                text: message,
+                left: 'center',
+                top: 'middle',
+                textStyle: { color: colors.muted, fontSize: 10, fontWeight: 500 }
+            },
+            series: []
+        };
+    }
+
+    function activityLabel(bucketOnUtc) {
+        const date = new Date(bucketOnUtc);
+        if (range.unit === 'hours' || range.value === 1)
+            return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        if (range.value === 7)
+            return date.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', timeZone: 'UTC' });
+        return date.toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    }
 
     async function load() {
         request?.abort();
         request = new AbortController();
         const url = new URL(root.dataset.source, window.location.href);
-        url.searchParams.set('days', days);
+        url.searchParams.set(range.unit, range.value);
         root.classList.add('is-loading');
         root.setAttribute('aria-busy', 'true');
         try {
@@ -38,40 +95,48 @@
         root.querySelectorAll('[data-metric]').forEach(node => {
             node.textContent = Number(data[node.dataset.metric] || 0).toLocaleString();
         });
-        root.querySelector('[data-range-label]').textContent = `${days}d`;
+        root.querySelector('[data-range-label]').textContent = `${range.value}${range.unit === 'hours' ? 'h' : 'd'}`;
         const points = data.activity || [];
-        activity.setOption({
-            animationDuration: 250,
-            color: [color('--z-primary', '#7c3aed'), '#16845b', color('--z-danger', '#c12c3f')],
-            textStyle: { color: text() },
-            tooltip: { trigger: 'axis' },
-            legend: { top: 0, right: 0, textStyle: { color: axis() } },
-            grid: { top: 42, right: 16, bottom: 28, left: 42, containLabel: true },
+        const colors = visualTheme();
+        activity.setOption(points.length ? {
+            ...baseOption(colors),
+            color: [colors.primary, colors.success, colors.danger],
+            grid: { left: 44, right: 16, top: 34, bottom: 26 },
+            legend: {
+                top: 1,
+                right: 12,
+                itemWidth: 13,
+                itemHeight: 6,
+                textStyle: { color: colors.muted, fontSize: 8 }
+            },
             xAxis: {
+                ...chartAxis(colors),
                 type: 'category',
                 boundaryGap: false,
-                data: points.map(point => formatBucket(point.onUtc)),
-                axisLine: { lineStyle: { color: border() } },
-                axisLabel: { color: axis(), hideOverlap: true }
+                data: points.map(point => activityLabel(point.onUtc))
             },
-            yAxis: {
-                type: 'value',
-                minInterval: 1,
-                splitLine: { lineStyle: { color: border(), opacity: .6 } },
-                axisLabel: { color: axis() }
-            },
+            yAxis: { ...chartAxis(colors), type: 'value', minInterval: 1 },
             series: [
-                line('Scheduled', points.map(point => point.scheduled), false),
-                line('Completed', points.map(point => point.completed), true),
-                line('Failed', points.map(point => point.failed), false)
-            ]
-        }, true);
+                ['Scheduled', 'scheduled'],
+                ['Completed', 'completed'],
+                ['Failed', 'failed']
+            ].map(([name, key], index) => ({
+                name,
+                type: 'line',
+                showSymbol: points.length === 1,
+                smooth: .2,
+                lineStyle: { width: index === 0 ? 2 : 1.5 },
+                areaStyle: index === 0 ? { opacity: .07 } : undefined,
+                emphasis: { focus: 'series' },
+                data: points.map(point => point[key])
+            }))
+        } : emptyOption(colors, 'No scheduling activity during the selected period'), { notMerge: true });
         status.setOption({
             animationDuration: 250,
             color: ['#d39b2a', color('--z-primary', '#7c3aed'), '#16845b', color('--z-danger', '#c12c3f')],
             textStyle: { color: text() },
             tooltip: { trigger: 'item' },
-            legend: { bottom: 0, textStyle: { color: axis() } },
+            legend: { bottom: 0, textStyle: { color: muted() } },
             series: [{
                 type: 'pie',
                 radius: ['48%', '72%'],
@@ -89,29 +154,9 @@
         }, true);
     }
 
-    function line(name, data, areaStyle) {
-        return {
-            name,
-            type: 'line',
-            smooth: .2,
-            symbol: 'circle',
-            symbolSize: 5,
-            data,
-            lineStyle: { width: 2 },
-            areaStyle: areaStyle ? { opacity: .08 } : undefined
-        };
-    }
-
-    function formatBucket(value) {
-        const date = new Date(value);
-        if (Number.isNaN(date.getTime())) return '—';
-        return days === 1
-            ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-            : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
-    }
-
     rangeButtons.forEach(button => button.addEventListener('click', () => {
-        days = Number(button.dataset.days) || 7;
+        const unit = button.hasAttribute('data-hours') ? 'hours' : 'days';
+        range = { unit, value: Number(button.dataset[unit]) };
         rangeButtons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
         load();
     }));
