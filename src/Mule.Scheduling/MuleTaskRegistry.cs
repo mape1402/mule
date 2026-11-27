@@ -115,7 +115,8 @@ internal sealed record MuleDefaultScheduleRegistration(
     MuleTaskName Name,
     MuleTaskDescriptor Descriptor,
     Func<IServiceProvider, object> RequestFactory,
-    Action<IServiceProvider, MuleTaskScheduleOptions> Configure);
+    Action<IServiceProvider, MuleTaskScheduleOptions> Configure,
+    MuleScheduleSource Source = MuleScheduleSource.Registration);
 
 internal sealed record MuleTaskInvocation(
     Ulid OccurrenceId,

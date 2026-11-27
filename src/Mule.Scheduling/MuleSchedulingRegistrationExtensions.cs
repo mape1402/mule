@@ -2,6 +2,7 @@ namespace Mule.Configuration;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Mule.Scheduling;
 
 public static class MuleSchedulingRegistrationExtensions
@@ -13,6 +14,8 @@ public static class MuleSchedulingRegistrationExtensions
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(configure);
 
+        builder.For<MuleScheduledTaskAction, MuleScheduledTaskInvocation>(MuleScheduledTaskAction.Key);
+
         var registry = new MuleTaskRegistry();
         builder.AddServices(services =>
         {
@@ -21,7 +24,10 @@ public static class MuleSchedulingRegistrationExtensions
             services.AddSingleton(registry);
             services.TryAddSingleton<MuleSchedulingSignal>();
             services.TryAddSingleton<IMuleSchedulingStorage, InMemoryMuleSchedulingStorage>();
-            services.TryAddScoped<IMuleTaskScheduler, MuleTaskScheduler>();
+            services.TryAddScoped<MuleTaskScheduler>();
+            services.TryAddScoped<IMuleTaskScheduler>(provider => provider.GetRequiredService<MuleTaskScheduler>());
+            services.TryAddSingleton<MuleSchedulingCoordinator>();
+            services.AddSingleton<IHostedService, MuleSchedulingHostedService>();
         });
         return builder;
     }
