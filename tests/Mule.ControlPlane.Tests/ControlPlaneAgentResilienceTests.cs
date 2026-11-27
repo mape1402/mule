@@ -116,6 +116,61 @@ public sealed class ControlPlaneAgentResilienceTests
     }
 
     [Fact]
+    public async Task HostedServiceAcknowledgesEventsOnlyAfterPrimaryAndReplicaAcceptThem()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "mule-control-plane-replicas", Guid.NewGuid().ToString());
+        var identity = Identity();
+        var envelope = new ControlPlaneEventEnvelope
+        {
+            EventId = Ulid.NewUlid(),
+            Sequence = 1,
+            Agent = identity,
+            Kind = ControlPlaneEventKind.ActionCreated,
+            PayloadType = ContractType.From("mule.action-created.v1"),
+            OccurredOnUtc = DateTimeOffset.UtcNow
+        };
+        var journal = new PendingJournal(envelope);
+        var primary = new RecordingTransport();
+        var replica = new IncompleteOnceReplicaTransport();
+        var services = new ServiceCollection().BuildServiceProvider();
+        var options = Options.Create(new MuleControlPlaneAgentOptions
+        {
+            Identity = identity,
+            JournalPath = Path.Combine(directory, "events.jsonl"),
+            BatchSize = 10,
+            ReconnectDelay = TimeSpan.FromMilliseconds(1)
+        });
+        var service = new ControlPlaneAgentHostedService(
+            journal,
+            primary,
+            new AllowControlPlaneAuthorizationPolicy(),
+            new ControlPlaneCommandReceiptStore(options),
+            new ControlPlaneJournalSignal(),
+            services.GetRequiredService<IServiceScopeFactory>(),
+            options,
+            TimeProvider.System,
+            NullLogger<ControlPlaneAgentHostedService>.Instance,
+            [replica]);
+
+        try
+        {
+            await service.StartAsync(CancellationToken.None);
+            await WaitUntilAsync(() => journal.Acknowledgements == 1, TimeSpan.FromSeconds(5));
+
+            Assert.True(primary.EventDispatches >= 2);
+            Assert.Equal(2, replica.EventDispatches);
+            Assert.Equal(envelope.EventId, journal.AcknowledgedEventId);
+        }
+        finally
+        {
+            await service.StopAsync(CancellationToken.None);
+            service.Dispose();
+            services.Dispose();
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task SignalsSupportPulseTimeoutAndCallerCancellation()
     {
         var journalSignal = new ControlPlaneJournalSignal();
@@ -222,5 +277,81 @@ public sealed class ControlPlaneAgentResilienceTests
 
         public ValueTask SendCommandResultAsync(ControlPlaneCommandResult result, CancellationToken cancellationToken = default)
             => ValueTask.CompletedTask;
+    }
+
+    private sealed class PendingJournal(ControlPlaneEventEnvelope envelope) : IControlPlaneJournal
+    {
+        public int Acknowledgements;
+        public Ulid AcknowledgedEventId { get; private set; }
+
+        public ValueTask<ControlPlaneEventEnvelope> AppendAsync(
+            ControlPlaneEventEnvelope value,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(value);
+
+        public ValueTask<IReadOnlyCollection<ControlPlaneEventEnvelope>> ReadPendingAsync(
+            int batchSize,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<IReadOnlyCollection<ControlPlaneEventEnvelope>>(
+                Volatile.Read(ref Acknowledgements) == 0 ? [envelope] : []);
+
+        public ValueTask AcknowledgeAsync(
+            ControlPlaneEventAck acknowledgement,
+            CancellationToken cancellationToken = default)
+        {
+            AcknowledgedEventId = Assert.Single(acknowledgement.AcceptedEventIds);
+            Interlocked.Increment(ref Acknowledgements);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask<ControlPlaneJournalState> GetStateAsync(CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(new ControlPlaneJournalState(0, Acknowledgements == 0 ? 1 : 0, envelope.OccurredOnUtc));
+    }
+
+    private class RecordingTransport : IControlPlaneTransport
+    {
+        public int EventDispatches;
+
+        public virtual ValueTask<ControlPlaneEventAck> SendEventsAsync(
+            ControlPlaneAgentIdentity agent,
+            IReadOnlyCollection<ControlPlaneEventEnvelope> events,
+            CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref EventDispatches);
+            return ValueTask.FromResult(new ControlPlaneEventAck
+            {
+                AcceptedEventIds = events.Select(item => item.EventId).ToArray()
+            });
+        }
+
+        public ValueTask SendHeartbeatAsync(ControlPlaneHeartbeat heartbeat, CancellationToken cancellationToken = default)
+            => ValueTask.CompletedTask;
+
+        public async IAsyncEnumerable<ControlPlaneCommandEnvelope> ReadCommandsAsync(
+            ControlPlaneAgentIdentity agent,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            yield break;
+        }
+
+        public ValueTask SendCommandResultAsync(ControlPlaneCommandResult result, CancellationToken cancellationToken = default)
+            => ValueTask.CompletedTask;
+    }
+
+    private sealed class IncompleteOnceReplicaTransport : RecordingTransport, IControlPlaneReplicaTransport
+    {
+        public override ValueTask<ControlPlaneEventAck> SendEventsAsync(
+            ControlPlaneAgentIdentity agent,
+            IReadOnlyCollection<ControlPlaneEventEnvelope> events,
+            CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref EventDispatches) == 1)
+                return ValueTask.FromResult(new ControlPlaneEventAck());
+            return ValueTask.FromResult(new ControlPlaneEventAck
+            {
+                AcceptedEventIds = events.Select(item => item.EventId).ToArray()
+            });
+        }
     }
 }

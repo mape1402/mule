@@ -221,12 +221,14 @@ internal sealed class MuleDispatcherHostedService : BackgroundService
 
     private async Task ClaimAndDispatchPendingActionsAsync(CancellationToken cancellationToken)
     {
-        await ClaimAndDispatchLanesAsync(GetLaneNames(), cancellationToken);
+        var lanes = await GetRecoveryLaneNamesAsync(DateTimeOffset.UtcNow, cancellationToken);
+        await ClaimAndDispatchLanesAsync(lanes, cancellationToken);
     }
 
     private async Task ClaimAndDispatchDuePendingActionsAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var lanes = GetLaneNames()
+        var recoveryLanes = await GetRecoveryLaneNamesAsync(now, cancellationToken);
+        var lanes = recoveryLanes
             .Where(lane => IsLaneDueForPolling(lane, now))
             .ToArray();
 
@@ -236,22 +238,39 @@ internal sealed class MuleDispatcherHostedService : BackgroundService
             _nextLanePollingOnUtc[NormalizeLane(lane)] = now.Add(GetPollingInterval(lane));
     }
 
-    private async Task ClaimAndDispatchLanesAsync(IEnumerable<string> lanes, CancellationToken cancellationToken)
+    private Task ClaimAndDispatchLanesAsync(IEnumerable<string> lanes, CancellationToken cancellationToken)
     {
-        var selectedLanes = new HashSet<string>(
-            lanes.Select(NormalizeLane),
-            StringComparer.OrdinalIgnoreCase);
+        var selectedLanes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var lane in lanes)
+            selectedLanes.Add(NormalizeLane(lane));
 
-        var tasks = GetFairLaneNames()
-            .Where(selectedLanes.Contains)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+        var tasks = BuildFairLaneNames(selectedLanes)
             .SelectMany(lane => Enumerable
                 .Range(0, GetWorkerCount(lane))
                 .Select(_ => ClaimAndDispatchLaneAsync(lane, cancellationToken)))
             .ToArray();
 
-        if (tasks.Length > 0)
-            await Task.WhenAll(tasks);
+        return tasks.Length == 0
+            ? Task.CompletedTask
+            : Task.WhenAll(tasks);
+    }
+
+    private async Task<IReadOnlyCollection<string>> GetRecoveryLaneNamesAsync(
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var storage = scope.ServiceProvider.GetRequiredService<IMuleStorage>();
+        var pendingLanes = await storage.ReadPendingLanesAsync(GetLockTimeout(), now, cancellationToken)
+            ?? Array.Empty<string>();
+
+        return GetLaneNames()
+            .Concat(pendingLanes)
+            .Select(NormalizeLane)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(GetPriority)
+            .ThenBy(x => x, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
     }
 
     private bool IsLaneDueForPolling(string lane, DateTimeOffset now)
@@ -585,11 +604,17 @@ internal sealed class MuleDispatcherHostedService : BackgroundService
             .ToArray();
 
     private IReadOnlyCollection<string> GetFairLaneNames()
+        => BuildFairLaneNames(GetLaneNames());
+
+    private IReadOnlyCollection<string> BuildFairLaneNames(IEnumerable<string> lanes)
     {
-        var lanes = GetLaneNames();
         var schedule = lanes
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .SelectMany(lane => Enumerable.Repeat(lane, GetWeight(lane)))
             .ToArray();
+
+        if (schedule.Length == 0)
+            return Array.Empty<string>();
 
         var start = Math.Abs(Interlocked.Increment(ref _fairScheduleCursor) % schedule.Length);
         return schedule

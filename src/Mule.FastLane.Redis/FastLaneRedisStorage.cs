@@ -73,6 +73,20 @@ internal sealed class FastLaneRedisStorage : IMuleStorage, IMuleExecutionStorage
         return buffered.Concat(durable).ToArray();
     }
 
+    public async Task<IReadOnlyCollection<string>> ReadPendingLanesAsync(
+        TimeSpan lockTimeout,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+    {
+        var bufferedTask = _buffer.ReadPendingLanesAsync(now);
+        var durableTask = _durableStorage.ReadPendingLanesAsync(lockTimeout, now, cancellationToken);
+        await Task.WhenAll(bufferedTask, durableTask);
+        return bufferedTask.Result
+            .Concat(durableTask.Result)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
     public async Task<DateTimeOffset?> GetNextPendingOnUtcAsync(
         TimeSpan lockTimeout,
         DateTimeOffset now,

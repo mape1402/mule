@@ -8,7 +8,7 @@ using global::Grpc.Net.Client;
 using Microsoft.Extensions.Options;
 using Mule.ControlPlane.Transport.Grpc.Protocol;
 
-internal sealed class GrpcControlPlaneTransport : IControlPlaneTransport, IAsyncDisposable
+internal sealed class GrpcControlPlaneTransport : IControlPlaneReplicaTransport, IAsyncDisposable
 {
     private readonly GrpcControlPlaneOptions _options;
     private readonly IControlPlaneCredentialProvider _credentials;

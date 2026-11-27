@@ -43,6 +43,8 @@ public sealed class FastLaneInMemoryCoverageTests
         Assert.False(buffer.TryFindByDeduplicationKey(Key, "missing", out _));
         Assert.Null(buffer.Lock(Ulid.NewUlid(), TimeSpan.FromMinutes(1), now));
         Assert.NotNull(buffer.GetNextPendingOnUtc(TimeSpan.FromMinutes(1), now));
+        Assert.Contains("Lane-A", buffer.ReadPendingLanes(TimeSpan.FromMinutes(1), now));
+        Assert.Contains("other", buffer.ReadPendingLanes(TimeSpan.FromMinutes(1), now));
 
         var claimed = buffer.ClaimPending("Lane-A", 10, TimeSpan.FromMinutes(1), now).ToArray();
 
@@ -293,6 +295,8 @@ public sealed class FastLaneInMemoryCoverageTests
             .Returns(MuleActionTransitionOutcome.Applied);
         execution.DeferClaimAsync(Arg.Any<Ulid>(), Arg.Any<Ulid>(), Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset>(), Arg.Any<DeferralReason>(), Arg.Any<CancellationToken>())
             .Returns(MuleActionTransitionOutcome.Applied);
+        durable.ReadPendingLanesAsync(Arg.Any<TimeSpan>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
+            .Returns(["durable"]);
 
         var buffer = new InMemoryFastLaneBuffer();
         var bufferedComplete = CreateAction("buffered-complete", now.AddMinutes(-1));
@@ -306,6 +310,8 @@ public sealed class FastLaneInMemoryCoverageTests
         bufferedDefer = buffer.Lock(bufferedDefer.Id, TimeSpan.FromMinutes(1), now);
         var storage = new FastLaneInMemoryStorage(durable, buffer);
 
+        var lanes = await storage.ReadPendingLanesAsync(TimeSpan.FromMinutes(1), now);
+        Assert.Contains("durable", lanes);
         Assert.Contains(await storage.ReadPendingCandidatesAsync("Lane-A", 0, 10, TimeSpan.FromMinutes(1), now),
             x => x.Id == durableAction.Id);
         Assert.Equal(bufferedComplete.Id, (await storage.FindActionAsync(bufferedComplete.Id)).Id);
@@ -326,6 +332,7 @@ public sealed class FastLaneInMemoryCoverageTests
         var unsupported = new FastLaneInMemoryStorage(
             Substitute.For<IMuleDurableStorage>(),
             new InMemoryFastLaneBuffer());
+        Assert.Empty(await unsupported.ReadPendingLanesAsync(TimeSpan.FromMinutes(1), now));
         await Assert.ThrowsAsync<NotSupportedException>(() =>
             unsupported.ReadPendingCandidatesAsync("Lane-A", 0, 1, TimeSpan.FromMinutes(1), now));
     }

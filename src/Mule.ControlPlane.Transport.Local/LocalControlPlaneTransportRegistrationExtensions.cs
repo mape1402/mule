@@ -12,4 +12,12 @@ public static class LocalControlPlaneTransportRegistrationExtensions
         builder.Services.Replace(ServiceDescriptor.Singleton<IControlPlaneTransport, LocalControlPlaneTransport>());
         return builder;
     }
+
+    public static IControlPlaneAgentBuilder AddLocalReplicaTransport(this IControlPlaneAgentBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IControlPlaneReplicaTransport, LocalControlPlaneTransport>());
+        return builder;
+    }
 }
