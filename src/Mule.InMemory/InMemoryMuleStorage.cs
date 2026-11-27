@@ -60,6 +60,12 @@ internal sealed class InMemoryMuleStorage :
         CancellationToken cancellationToken = default)
         => Task.FromResult(_store.ClaimPending(lane, batchSize, lockTimeout, now));
 
+    public Task<IReadOnlyCollection<string>> ReadPendingLanesAsync(
+        TimeSpan lockTimeout,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(_store.ReadPendingLanes(lockTimeout, now));
+
     public Task<DateTimeOffset?> GetNextPendingOnUtcAsync(
         TimeSpan lockTimeout,
         DateTimeOffset now,

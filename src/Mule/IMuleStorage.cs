@@ -18,6 +18,12 @@ public interface IMuleStorage
         DateTimeOffset now,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyCollection<string>> ReadPendingLanesAsync(
+        TimeSpan lockTimeout,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyCollection<string>>(Array.Empty<string>());
+
     Task<DateTimeOffset?> GetNextPendingOnUtcAsync(
         TimeSpan lockTimeout,
         DateTimeOffset now,

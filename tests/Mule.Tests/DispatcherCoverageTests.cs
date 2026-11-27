@@ -1,5 +1,6 @@
 namespace Mule.Tests;
 
+using System.Collections.Concurrent;
 using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -281,6 +282,41 @@ public sealed class DispatcherCoverageTests
         var successQueue = new SuccessThenCancelQueue(successCancellation);
         var successDispatcher = new DispatcherFixture(new MuleSettings(), queue: successQueue).Create();
         await InvokeAsync(successDispatcher, "ProcessUnassignedQueuedActionsAsync", Array.Empty<string>(), successCancellation.Token);
+    }
+
+    [Fact]
+    public async Task Recovery_Should_Claim_Dynamic_Lanes_Discovered_From_Storage()
+    {
+        var storage = new ScriptedStorage
+        {
+            PendingLanes = ["checkout", "priority"]
+        };
+        var dispatcher = new DispatcherFixture(new MuleSettings(), storage).Create();
+
+        await InvokeAsync(dispatcher, "ClaimAndDispatchPendingActionsAsync", CancellationToken.None);
+
+        Assert.Contains(MuleSettings.DefaultLane, storage.ClaimedLanes);
+        Assert.Contains("checkout", storage.ClaimedLanes);
+        Assert.Contains("priority", storage.ClaimedLanes);
+
+        storage.PendingLanes = null;
+        var fallbackLanes = await InvokeAsync<IReadOnlyCollection<string>>(
+            dispatcher,
+            "GetRecoveryLaneNamesAsync",
+            DateTimeOffset.UtcNow,
+            CancellationToken.None);
+        Assert.Equal([MuleSettings.DefaultLane], fallbackLanes);
+
+        await InvokeAsync(
+            dispatcher,
+            "ClaimAndDispatchLanesAsync",
+            Array.Empty<string>(),
+            CancellationToken.None);
+        await InvokeAsync(
+            dispatcher,
+            "ClaimAndDispatchLanesAsync",
+            new[] { " " },
+            CancellationToken.None);
     }
 
     [Fact]
@@ -628,6 +664,8 @@ public sealed class DispatcherCoverageTests
     private sealed class ScriptedStorage : IMuleStorage, IMuleExecutionStorage
     {
         public Queue<IReadOnlyCollection<DurableAction>> Claims { get; } = new();
+        public ConcurrentQueue<string> ClaimedLanes { get; } = new();
+        public IReadOnlyCollection<string> PendingLanes { get; set; } = [];
         public DurableAction LockResult { get; set; }
         public DateTimeOffset? NextPending { get; set; }
         public DateTimeOffset? OldestCompleted { get; set; }
@@ -647,11 +685,14 @@ public sealed class DispatcherCoverageTests
         public Task<Ulid?> FindByDeduplicationKeyAsync(ActionKey key, string deduplicationKey, CancellationToken cancellationToken = default) => Task.FromResult<Ulid?>(null);
         public Task<IReadOnlyCollection<DurableAction>> ClaimPendingAsync(string lane, int batchSize, TimeSpan lockTimeout, DateTimeOffset now, CancellationToken cancellationToken = default)
         {
+            ClaimedLanes.Enqueue(lane);
             ClaimCalls++;
             if (ClaimHandler != null)
                 return ClaimHandler(ClaimCalls, cancellationToken);
             return Task.FromResult(Claims.Count == 0 ? (IReadOnlyCollection<DurableAction>)[] : Claims.Dequeue());
         }
+        public Task<IReadOnlyCollection<string>> ReadPendingLanesAsync(TimeSpan lockTimeout, DateTimeOffset now, CancellationToken cancellationToken = default)
+            => Task.FromResult(PendingLanes);
         public Task<DateTimeOffset?> GetNextPendingOnUtcAsync(TimeSpan lockTimeout, DateTimeOffset now, CancellationToken cancellationToken = default)
             => NextPendingHandler?.Invoke(cancellationToken) ?? Task.FromResult(NextPending);
         public Task<DurableAction> LockAsync(Ulid id, TimeSpan lockTimeout, DateTimeOffset now, CancellationToken cancellationToken = default) => Task.FromResult(LockResult);

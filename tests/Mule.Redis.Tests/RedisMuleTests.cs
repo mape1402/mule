@@ -339,6 +339,9 @@ public sealed class RedisMuleTests : IAsyncLifetime
             var storage = scope.ServiceProvider.GetRequiredService<IMuleStorage>();
             var execution = Assert.IsAssignableFrom<IMuleExecutionStorage>(storage);
             Assert.Contains(
+                MuleSettings.DefaultLane,
+                await storage.ReadPendingLanesAsync(TimeSpan.FromSeconds(1), DateTimeOffset.UtcNow.AddSeconds(1)));
+            Assert.Contains(
                 await execution.ReadPendingCandidatesAsync(
                     MuleSettings.DefaultLane, -1, 10, TimeSpan.FromSeconds(1), DateTimeOffset.UtcNow.AddSeconds(1)),
                 x => x.Id == actionId);

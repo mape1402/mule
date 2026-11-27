@@ -9,6 +9,7 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
 {
     private readonly IControlPlaneJournal _journal;
     private readonly IControlPlaneTransport _transport;
+    private readonly IControlPlaneTransport[] _transports;
     private readonly IControlPlaneAuthorizationPolicy _authorization;
     private readonly ControlPlaneCommandReceiptStore _receipts;
     private readonly ControlPlaneJournalSignal _signal;
@@ -26,7 +27,8 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
         IServiceScopeFactory scopeFactory,
         IOptions<MuleControlPlaneAgentOptions> options,
         TimeProvider timeProvider,
-        ILogger<ControlPlaneAgentHostedService> logger)
+        ILogger<ControlPlaneAgentHostedService> logger,
+        IEnumerable<IControlPlaneReplicaTransport> replicaTransports = null)
     {
         _journal = journal;
         _transport = transport;
@@ -37,10 +39,19 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
         _options = options.Value;
         _timeProvider = timeProvider;
         _logger = logger;
+        _transports = new[] { transport }
+            .Concat(replicaTransports?.Cast<IControlPlaneTransport>() ?? [])
+            .ToArray();
     }
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
-        => Task.WhenAll(DispatchEventsAsync(stoppingToken), ProcessCommandsAsync(stoppingToken));
+    {
+        var workers = new Task[_transports.Length + 1];
+        workers[0] = DispatchEventsAsync(stoppingToken);
+        for (var index = 0; index < _transports.Length; index++)
+            workers[index + 1] = ProcessCommandsAsync(_transports[index], stoppingToken);
+        return Task.WhenAll(workers);
+    }
 
     private async Task DispatchEventsAsync(CancellationToken cancellationToken)
     {
@@ -54,7 +65,8 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
                 {
                     foreach (var batch in events.GroupBy(item => item.Agent))
                     {
-                        var acknowledgement = await _transport.SendEventsAsync(batch.Key, batch.ToArray(), cancellationToken);
+                        var payload = batch.ToArray();
+                        var acknowledgement = await SendEventsAsync(batch.Key, payload, cancellationToken);
                         await _journal.AcknowledgeAsync(acknowledgement, cancellationToken);
                     }
                     continue;
@@ -64,14 +76,15 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
                 if (now >= nextHeartbeat)
                 {
                     var state = await _journal.GetStateAsync(cancellationToken);
-                    await _transport.SendHeartbeatAsync(new ControlPlaneHeartbeat
+                    var heartbeat = new ControlPlaneHeartbeat
                     {
                         Agent = _options.Identity,
                         SentOnUtc = now,
                         LastAcknowledgedSequence = state.LastAcknowledgedSequence,
                         PendingJournalEntries = state.PendingEntries,
                         OldestJournalEntryOnUtc = state.OldestPendingOnUtc
-                    }, cancellationToken);
+                    };
+                    await SendHeartbeatAsync(heartbeat, cancellationToken);
                     nextHeartbeat = now.Add(Normalize(_options.HeartbeatInterval, TimeSpan.FromSeconds(30)));
                 }
                 await _signal.WaitAsync(Normalize(_options.DispatchInterval, TimeSpan.FromSeconds(2)), cancellationToken);
@@ -85,14 +98,71 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
         }
     }
 
-    private async Task ProcessCommandsAsync(CancellationToken cancellationToken)
+    private async ValueTask<ControlPlaneEventAck> SendEventsAsync(
+        ControlPlaneAgentIdentity agent,
+        IReadOnlyCollection<ControlPlaneEventEnvelope> events,
+        CancellationToken cancellationToken)
+    {
+        if (_transports.Length == 1)
+            return await _transport.SendEventsAsync(agent, events, cancellationToken);
+
+        var dispatches = new Task<ControlPlaneEventAck>[_transports.Length];
+        for (var index = 0; index < _transports.Length; index++)
+            dispatches[index] = DispatchEventsAsync(_transports[index], agent, events, cancellationToken);
+        var acknowledgements = await Task.WhenAll(dispatches);
+        for (var index = 1; index < acknowledgements.Length; index++)
+            EnsureHandled(events, acknowledgements[index]);
+        return acknowledgements[0];
+    }
+
+    private async ValueTask SendHeartbeatAsync(
+        ControlPlaneHeartbeat heartbeat,
+        CancellationToken cancellationToken)
+    {
+        if (_transports.Length == 1)
+        {
+            await _transport.SendHeartbeatAsync(heartbeat, cancellationToken);
+            return;
+        }
+
+        var dispatches = new Task[_transports.Length];
+        for (var index = 0; index < _transports.Length; index++)
+            dispatches[index] = DispatchHeartbeatAsync(_transports[index], heartbeat, cancellationToken);
+        await Task.WhenAll(dispatches);
+    }
+
+    private static async Task<ControlPlaneEventAck> DispatchEventsAsync(
+        IControlPlaneTransport transport,
+        ControlPlaneAgentIdentity agent,
+        IReadOnlyCollection<ControlPlaneEventEnvelope> events,
+        CancellationToken cancellationToken)
+        => await transport.SendEventsAsync(agent, events, cancellationToken);
+
+    private static async Task DispatchHeartbeatAsync(
+        IControlPlaneTransport transport,
+        ControlPlaneHeartbeat heartbeat,
+        CancellationToken cancellationToken)
+        => await transport.SendHeartbeatAsync(heartbeat, cancellationToken);
+
+    private static void EnsureHandled(
+        IReadOnlyCollection<ControlPlaneEventEnvelope> events,
+        ControlPlaneEventAck acknowledgement)
+    {
+        var handled = acknowledgement.AcceptedEventIds
+            .Concat(acknowledgement.RejectedEventIds)
+            .ToHashSet();
+        if (events.Any(item => !handled.Contains(item.EventId)))
+            throw new InvalidOperationException("A Control Plane replica did not acknowledge every dispatched event.");
+    }
+
+    private async Task ProcessCommandsAsync(IControlPlaneTransport transport, CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
-                await foreach (var command in _transport.ReadCommandsAsync(_options.Identity, cancellationToken))
-                    await ExecuteCommandAsync(command, cancellationToken);
+                await foreach (var command in transport.ReadCommandsAsync(_options.Identity, cancellationToken))
+                    await ExecuteTransportCommandAsync(transport, command, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
             catch (Exception exception)
@@ -103,26 +173,34 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
         }
     }
 
-    private async ValueTask ExecuteCommandAsync(ControlPlaneCommandEnvelope command, CancellationToken cancellationToken)
+    private ValueTask ExecuteCommandAsync(
+        ControlPlaneCommandEnvelope command,
+        CancellationToken cancellationToken)
+        => ExecuteTransportCommandAsync(_transport, command, cancellationToken);
+
+    private async ValueTask ExecuteTransportCommandAsync(
+        IControlPlaneTransport transport,
+        ControlPlaneCommandEnvelope command,
+        CancellationToken cancellationToken)
     {
         var existing = await _receipts.FindAsync(command.CommandId, cancellationToken);
         if (existing != null)
         {
             var rebound = existing with { Agent = _options.Identity, DispatchToken = command.DispatchToken };
             await _receipts.SaveAsync(rebound, cancellationToken);
-            await _transport.SendCommandResultAsync(rebound, cancellationToken);
+            await transport.SendCommandResultAsync(rebound, cancellationToken);
             return;
         }
 
         if (!await _authorization.CanExecuteAsync(command, cancellationToken))
         {
-            await CompleteCommandAsync(command, ControlPlaneCommandStatus.Rejected, "authorization_denied", "Command authorization was denied.", cancellationToken);
+            await CompleteCommandAsync(transport, command, ControlPlaneCommandStatus.Rejected, "authorization_denied", "Command authorization was denied.", cancellationToken);
             return;
         }
 
         if (command.ExpiresOnUtc is { } expiration && expiration <= _timeProvider.GetUtcNow())
         {
-            await CompleteCommandAsync(command, ControlPlaneCommandStatus.Expired, "command_expired", "The command expired before execution.", cancellationToken);
+            await CompleteCommandAsync(transport, command, ControlPlaneCommandStatus.Expired, "command_expired", "The command expired before execution.", cancellationToken);
             return;
         }
 
@@ -135,18 +213,19 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
                 .ToArray();
             if (handlers.Length == 0)
             {
-                await CompleteCommandAsync(command, ControlPlaneCommandStatus.Rejected, "unsupported_command", "The command kind is not supported.", cancellationToken);
+                await CompleteCommandAsync(transport, command, ControlPlaneCommandStatus.Rejected, "unsupported_command", "The command kind is not supported.", cancellationToken);
                 return;
             }
             if (handlers.Length > 1)
             {
-                await CompleteCommandAsync(command, ControlPlaneCommandStatus.Failed, "ambiguous_command_handler", "More than one handler is registered for the command kind.", cancellationToken);
+                await CompleteCommandAsync(transport, command, ControlPlaneCommandStatus.Failed, "ambiguous_command_handler", "More than one handler is registered for the command kind.", cancellationToken);
                 return;
             }
 
             var execution = await handlers[0].ExecuteAsync(command, cancellationToken);
             var status = IsTerminal(execution.Status) ? execution.Status : ControlPlaneCommandStatus.Failed;
             await CompleteCommandAsync(
+                transport,
                 command,
                 status,
                 status == execution.Status ? execution.ErrorCode : "invalid_handler_result",
@@ -157,11 +236,12 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
         catch (Exception exception)
         {
             _logger.LogError(exception, "Control Plane command {ControlPlaneCommandId} failed.", command.CommandId);
-            await CompleteCommandAsync(command, ControlPlaneCommandStatus.Failed, "execution_failed", exception.Message, cancellationToken);
+            await CompleteCommandAsync(transport, command, ControlPlaneCommandStatus.Failed, "execution_failed", exception.Message, cancellationToken);
         }
     }
 
     private async ValueTask CompleteCommandAsync(
+        IControlPlaneTransport transport,
         ControlPlaneCommandEnvelope command,
         ControlPlaneCommandStatus status,
         string errorCode,
@@ -181,7 +261,7 @@ internal sealed class ControlPlaneAgentHostedService : BackgroundService
             DispatchToken = command.DispatchToken
         };
         await _receipts.SaveAsync(result, cancellationToken);
-        await _transport.SendCommandResultAsync(result, cancellationToken);
+        await transport.SendCommandResultAsync(result, cancellationToken);
     }
 
     private static TimeSpan Normalize(TimeSpan value, TimeSpan fallback) => value <= TimeSpan.Zero ? fallback : value;

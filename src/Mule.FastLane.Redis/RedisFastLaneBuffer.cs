@@ -556,6 +556,32 @@ return 1
         return next;
     }
 
+    public async Task<IReadOnlyCollection<string>> ReadPendingLanesAsync(DateTimeOffset now)
+    {
+        var database = await _connection.GetDatabaseAsync();
+        var lanes = await database.SetMembersAsync(LanesKey);
+        if (lanes.Length == 0)
+            return Array.Empty<string>();
+
+        var reads = lanes
+            .Select(lane => database.SortedSetRangeByScoreAsync(
+                PendingKey((string)lane),
+                double.NegativeInfinity,
+                Score(now),
+                Exclude.None,
+                Order.Ascending,
+                0,
+                1))
+            .ToArray();
+        await Task.WhenAll(reads);
+
+        return lanes
+            .Where((_, index) => reads[index].Result.Length > 0)
+            .Select(x => NormalizeLane((string)x))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
     public async Task<IReadOnlyCollection<DurableAction>> ReadPendingCandidatesAsync(
         string lane,
         int offset,
