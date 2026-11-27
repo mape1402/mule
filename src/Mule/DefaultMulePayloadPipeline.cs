@@ -29,6 +29,10 @@ internal sealed class DefaultMulePayloadPipeline : IMulePayloadPipeline
         ArgumentNullException.ThrowIfNull(action);
         ArgumentNullException.ThrowIfNull(payloadType);
         cancellationToken.ThrowIfCancellationRequested();
+        var storedPayloadType = Type.GetType(action.PayloadType, throwOnError: true);
+        if (!payloadType.IsAssignableFrom(storedPayloadType))
+            throw new InvalidOperationException(
+                $"Mule action '{action.Key}' expects payload type '{payloadType.FullName}' but received '{storedPayloadType.FullName}'.");
         return ValueTask.FromResult(_serializer.Deserialize(action.Payload, payloadType));
     }
 }
