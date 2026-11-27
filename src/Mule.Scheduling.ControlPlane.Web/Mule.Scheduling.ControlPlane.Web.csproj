@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <AddRazorSupportForMvc>true</AddRazorSupportForMvc>
+    <PackageId>Mule.DurableActions.Scheduling.ControlPlane.Web</PackageId>
+    <Title>Mule Scheduling Control Plane Web UI</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Scheduling pages and dashboard integration for the existing Mule Control Plane Web UI.</Description>
+    <PackageTags>$(PackageTags);scheduling;control-plane;web-ui;zoorce;ag-grid;echarts</PackageTags>
+  </PropertyGroup>
+
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Zoorce.Web.UI" Version="1.4.0" />
+    <ProjectReference Include="..\Mule.Scheduling.ControlPlane\Mule.Scheduling.ControlPlane.csproj" />
+    <ProjectReference Include="..\Mule.ControlPlane.Web\Mule.ControlPlane.Web.csproj" />
+  </ItemGroup>
+
+</Project>
