@@ -4,6 +4,20 @@ All notable changes to Mule packages will be documented in this file.
 
 ## [Unreleased]
 
+## [v3.1.0] - 2026-11-27
+
+### Added
+
+- Added `Mule.DurableActions.Scheduling` with typed `IMuleTask` and `IMuleTask<TRequest>` handlers, durable one-time enqueue, runtime recurring schedules, startup registrations, cron and timezone support, request snapshots, deterministic jitter, and typed task names and keys.
+- Added configurable misfire and overlap policies, bounded catch-up, execution windows, maximum occurrences, pause, resume, manual trigger, delete, retention cleanup, and scheduled or polling coordination modes.
+- Added batched occurrence materialization, startup recovery, lease-based multi-replica ownership, optimistic concurrency, monotonic terminal states, and protection against enqueue-versus-completion races.
+- Added `Mule.DurableActions.Scheduling.EntityFrameworkCore` with provider-neutral persistence, automatic host `DbContext` model composition, shared transactions, and host configuration hooks for schedule and occurrence entities.
+- Added `Mule.DurableActions.Scheduling.ControlPlane` with journaled lifecycle events, local and central projections, dashboard queries, and pause, resume, trigger, and delete commands.
+- Added `Mule.DurableActions.Scheduling.ControlPlane.Web` with Zoorce layout, AG Grid schedule and execution catalogs, Apache ECharts activity dashboards, date ranges, copy controls, authorization, and SignalR invalidation.
+- Added `Mule.DurableActions.Scheduling.Testing` with deterministic time, in-memory storage, due-work draining, time advancement, and occurrence assertions.
+- Added an executable EF Core scheduling sample, Scheduling-enabled local Control Plane sample, microbenchmarks, and a two-replica SQLite load harness validated with 1,000 durable tasks without duplicate execution.
+- Added focused unit, integration, concurrency, race, UI, and functional tests while retaining the repository's aggregate line and branch coverage gate.
+
 ## [v3.0.0] - 2026-11-14
 
 ### Added

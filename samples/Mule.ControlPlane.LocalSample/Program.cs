@@ -61,7 +61,7 @@ builder.Services.AddMule(mule => mule
             ServiceId = ServiceId.From("payments-api"),
             Environment = EnvironmentId.From("local"),
             InstanceId = InstanceId.From(Environment.MachineName),
-            ApplicationVersion = "3.0.0",
+            ApplicationVersion = "3.1.0",
             Capabilities = ["cancel", "replay", "local-transport"]
         };
         options.BatchSize = 256;
