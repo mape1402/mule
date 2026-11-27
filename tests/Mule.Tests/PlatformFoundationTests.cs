@@ -75,9 +75,18 @@ public sealed class PlatformFoundationTests
             PayloadVersion = serialized.Version
         };
         var deserialized = await pipeline.DeserializeAsync(action, typeof(Payload));
+        var incompatible = new DurableAction
+        {
+            Key = Key,
+            Payload = serialized.Content,
+            PayloadType = typeof(string).AssemblyQualifiedName,
+            PayloadVersion = serialized.Version
+        };
 
         Assert.Equal(3, serialized.Version);
         Assert.Equal(value, deserialized);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await pipeline.DeserializeAsync(incompatible, typeof(Payload)));
         Assert.Equal(1, (await pipeline.SerializeAsync(Key, value, -1)).Version);
         await Assert.ThrowsAsync<ArgumentNullException>(async () => await pipeline.SerializeAsync(Key, null));
         await Assert.ThrowsAsync<ArgumentNullException>(async () => await pipeline.DeserializeAsync(null, typeof(Payload)));

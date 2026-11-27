@@ -23,9 +23,8 @@ internal sealed class MuleActionHandler<TService, TPayload> : IMuleActionHandler
     public async ValueTask<MuleActionDeferral> ExecuteAsync(DurableAction action, IServiceProvider services, CancellationToken cancellationToken)
     {
         var service = services.GetRequiredService<TService>();
-        var payloadType = Type.GetType(action.PayloadType, throwOnError: true);
         var payload = (TPayload)await MulePayloadPipelineResolver.GetPayloadPipeline(services)
-            .DeserializeAsync(action, payloadType, cancellationToken);
+            .DeserializeAsync(action, typeof(TPayload), cancellationToken);
         var context = new MuleActionContext<TPayload>(action, services, payload);
 
         await _execute(service, context, cancellationToken);
@@ -48,9 +47,8 @@ internal sealed class ActivatorMuleActionHandler<TAction, TPayload> : IMuleActio
 
     public async ValueTask<MuleActionDeferral> ExecuteAsync(DurableAction action, IServiceProvider services, CancellationToken cancellationToken)
     {
-        var payloadType = Type.GetType(action.PayloadType, throwOnError: true);
         var payload = (TPayload)await MulePayloadPipelineResolver.GetPayloadPipeline(services)
-            .DeserializeAsync(action, payloadType, cancellationToken);
+            .DeserializeAsync(action, typeof(TPayload), cancellationToken);
         var context = new MuleActionContext<TPayload>(action, services, payload);
         var handler = ActivatorUtilities.CreateInstance<TAction>(services);
 
@@ -78,13 +76,8 @@ internal sealed class ActivatorMuleActionHandler : IMuleActionHandler
 
     public async ValueTask<MuleActionDeferral> ExecuteAsync(DurableAction action, IServiceProvider services, CancellationToken cancellationToken)
     {
-        var storedPayloadType = Type.GetType(action.PayloadType, throwOnError: true);
-
-        if (!_payloadType.IsAssignableFrom(storedPayloadType))
-            throw new InvalidOperationException($"Mule action '{Key}' expects payload type '{_payloadType.FullName}' but received '{storedPayloadType.FullName}'.");
-
         var payload = await MulePayloadPipelineResolver.GetPayloadPipeline(services)
-            .DeserializeAsync(action, storedPayloadType, cancellationToken);
+            .DeserializeAsync(action, _payloadType, cancellationToken);
         var contextType = typeof(MuleActionContext<>).MakeGenericType(_payloadType);
         var context = Activator.CreateInstance(contextType, action, services, payload);
         var handler = ActivatorUtilities.CreateInstance(services, _actionType);

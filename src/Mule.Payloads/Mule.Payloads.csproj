@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.Payloads</PackageId>
+    <Title>Mule Durable Payload Evolution</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Versioned payload evolution, external payload storage, integrity validation, and encryption for Mule durable actions.</Description>
+    <PackageTags>$(PackageTags);payloads;schema-evolution;encryption;external-storage</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
+    <ProjectReference Include="..\Mule\Mule.csproj" />
+  </ItemGroup>
+</Project>
