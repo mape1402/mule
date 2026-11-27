@@ -157,6 +157,39 @@ internal partial class EntityFrameworkMuleStorage<TDbContext> :
         return claimed;
     }
 
+    public async Task<IReadOnlyCollection<string>> ReadPendingLanesAsync(
+        TimeSpan lockTimeout,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+    {
+        var lockExpiration = now.Subtract(lockTimeout);
+        try
+        {
+            return await Actions
+                .AsNoTracking()
+                .Where(x =>
+                    (x.Status == DurableActionStatus.Pending &&
+                     (x.NextAttemptOnUtc == null || x.NextAttemptOnUtc <= now)) ||
+                    (x.Status == DurableActionStatus.Locked &&
+                     x.LockedOnUtc != null && x.LockedOnUtc <= lockExpiration))
+                .Select(x => x.Lane)
+                .Distinct()
+                .ToArrayAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ShouldFallbackToClientFiltering(ex))
+        {
+            var candidates = await Actions
+                .AsNoTracking()
+                .Where(x => x.Status == DurableActionStatus.Pending || x.Status == DurableActionStatus.Locked)
+                .ToListAsync(cancellationToken);
+            return candidates
+                .Where(x => CanLock(x.Status, x.LockedOnUtc, x.NextAttemptOnUtc, lockExpiration, now))
+                .Select(x => NormalizeLane(x.Lane))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+    }
+
     public async Task<DateTimeOffset?> GetNextPendingOnUtcAsync(
         TimeSpan lockTimeout,
         DateTimeOffset now,

@@ -422,6 +422,7 @@ public sealed class EntityFrameworkMuleTests
         {
             var storage = scope.ServiceProvider.GetRequiredService<IMuleStorage>();
             var execution = Assert.IsAssignableFrom<IMuleExecutionStorage>(storage);
+            Assert.Contains("coverage", await storage.ReadPendingLanesAsync(TimeSpan.FromMinutes(1), now));
             var candidates = await execution.ReadPendingCandidatesAsync(
                 "coverage", -1, 10, TimeSpan.FromMinutes(1), now);
             Assert.Contains(candidates, x => x.Id == due.Id);

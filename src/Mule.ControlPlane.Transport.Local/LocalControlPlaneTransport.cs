@@ -3,7 +3,7 @@ namespace Mule.ControlPlane.Transport.Local;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
 
-internal sealed class LocalControlPlaneTransport : IControlPlaneTransport
+internal sealed class LocalControlPlaneTransport : IControlPlaneReplicaTransport
 {
     private readonly IServiceScopeFactory _scopeFactory;
 

@@ -93,6 +93,18 @@ internal sealed class InMemoryFastLaneBuffer
         }
     }
 
+    public IReadOnlyCollection<string> ReadPendingLanes(TimeSpan lockTimeout, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            return _actions.Values
+                .Where(x => CanLock(x.Action, lockTimeout, now))
+                .Select(x => NormalizeLane(x.Action.Lane))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+    }
+
     public DateTimeOffset? GetNextPendingOnUtc(TimeSpan lockTimeout, DateTimeOffset now)
     {
         lock (_gate)

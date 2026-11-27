@@ -36,6 +36,7 @@ public sealed class InMemoryStorageCoverageTests
         Assert.Equal(due.Id, store.FindByDeduplicationKey(Key, due.DeduplicationKey));
         Assert.Null(store.Lock(Ulid.NewUlid(), TimeSpan.FromMinutes(1), now));
         Assert.Null(store.Lock(lockedActive.Id, TimeSpan.FromMinutes(5), now));
+        Assert.Contains("Lane-A", store.ReadPendingLanes(TimeSpan.FromMinutes(1), now));
 
         var claimed = store.ClaimPending("Lane-A", 10, TimeSpan.FromMinutes(1), now).ToArray();
 
@@ -98,6 +99,7 @@ public sealed class InMemoryStorageCoverageTests
         future.DeduplicationKey = null;
         future.Lane = null;
         Assert.True(store.Add(future));
+        Assert.Empty(store.ReadPendingLanes(TimeSpan.FromMinutes(1), now));
         Assert.Empty(store.ClaimPending("other", 1, TimeSpan.FromMinutes(1), now));
         Assert.Equal(now.AddMinutes(2), store.GetNextPendingOnUtc(TimeSpan.FromMinutes(1), now));
         Assert.Null(store.Lock(future.Id, TimeSpan.FromMinutes(1), now));
@@ -105,6 +107,7 @@ public sealed class InMemoryStorageCoverageTests
         var due = CreateAction("default", now.AddSeconds(-1));
         due.Lane = " ";
         Assert.True(store.Add(due));
+        Assert.Contains(MuleSettings.DefaultLane, store.ReadPendingLanes(TimeSpan.FromMinutes(1), now));
         var locked = store.Lock(due.Id, TimeSpan.FromMinutes(1), now);
         Assert.NotNull(locked);
         Assert.Equal(MuleSettings.DefaultLane, locked.Lane);

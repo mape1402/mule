@@ -108,6 +108,38 @@ internal sealed partial class RedisMuleStorage :
         return await ReadActionsAsync(database, ids, cancellationToken);
     }
 
+    public async Task<IReadOnlyCollection<string>> ReadPendingLanesAsync(
+        TimeSpan lockTimeout,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var database = await _connection.GetDatabaseAsync(cancellationToken);
+        var lanes = await database.SetMembersAsync(_keys.Lanes);
+        if (lanes.Length == 0)
+            return Array.Empty<string>();
+
+        var dueScore = RedisMuleActionCodec.Milliseconds(now);
+        var reads = lanes
+            .Select(lane => database.SortedSetRangeByScoreAsync(
+                _keys.LaneDue(lane.ToString()),
+                double.NegativeInfinity,
+                dueScore,
+                Exclude.None,
+                Order.Ascending,
+                0,
+                1))
+            .ToArray();
+        await Task.WhenAll(reads);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return lanes
+            .Where((_, index) => reads[index].Result.Length > 0)
+            .Select(x => NormalizeLane(x.ToString()))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
     public async Task<DateTimeOffset?> GetNextPendingOnUtcAsync(
         TimeSpan lockTimeout,
         DateTimeOffset now,

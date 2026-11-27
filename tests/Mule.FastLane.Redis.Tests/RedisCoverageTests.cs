@@ -83,6 +83,8 @@ public sealed class RedisCoverageTests
                 retry, future, active, expired, lockOnly, cancel, leasedCancel, otherLane,
                 claimComplete, claimFail, claimRetry, claimDefer
             ]);
+            Assert.Contains("Lane-A", await buffer.ReadPendingLanesAsync(DateTimeOffset.UtcNow.AddSeconds(1)));
+            Assert.Contains("Lane-B", await buffer.ReadPendingLanesAsync(DateTimeOffset.UtcNow.AddSeconds(1)));
             Assert.Contains(
                 await buffer.ReadPendingCandidatesAsync("Lane-A", -1, 20, DateTimeOffset.UtcNow.AddSeconds(1)),
                 x => x.Id == claimComplete.Id);
@@ -331,6 +333,8 @@ public sealed class RedisCoverageTests
             .Returns(MuleActionTransitionOutcome.Applied);
         execution.DeferClaimAsync(Arg.Any<Ulid>(), Arg.Any<Ulid>(), Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset>(), Arg.Any<DeferralReason>(), Arg.Any<CancellationToken>())
             .Returns(MuleActionTransitionOutcome.Applied);
+        durable.ReadPendingLanesAsync(Arg.Any<TimeSpan>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
+            .Returns(["durable"]);
 
         var buffer = new RedisFastLaneBuffer(connection, Options.Create(new FastLaneRedisOptions()));
         var storage = new FastLaneRedisStorage(durable, buffer);
@@ -341,6 +345,9 @@ public sealed class RedisCoverageTests
         try
         {
             await buffer.TryAddRangeAsync([bufferedComplete, bufferedFail, bufferedDefer]);
+            var lanes = await storage.ReadPendingLanesAsync(TimeSpan.FromMinutes(1), now.AddSeconds(1));
+            Assert.Contains("durable", lanes);
+            Assert.Contains("Lane-A", lanes);
             Assert.Contains(
                 await storage.ReadPendingCandidatesAsync("Lane-A", 0, 10, TimeSpan.FromMinutes(1), now),
                 x => x.Id == durableAction.Id);
@@ -368,6 +375,7 @@ public sealed class RedisCoverageTests
             var unsupported = new FastLaneRedisStorage(
                 Substitute.For<IMuleDurableStorage>(),
                 buffer);
+            Assert.Empty(await unsupported.ReadPendingLanesAsync(TimeSpan.FromMinutes(1), now.AddSeconds(1)));
             await Assert.ThrowsAsync<NotSupportedException>(() =>
                 unsupported.ReadPendingCandidatesAsync("Lane-A", 0, 1, TimeSpan.FromMinutes(1), now));
         }

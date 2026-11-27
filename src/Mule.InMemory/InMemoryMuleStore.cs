@@ -296,6 +296,19 @@ internal sealed class InMemoryMuleStore
         }
     }
 
+    public IReadOnlyCollection<string> ReadPendingLanes(TimeSpan lockTimeout, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            var lockExpiration = now.Subtract(lockTimeout);
+            return _actions
+                .Where(x => CanLock(x, lockExpiration, now))
+                .Select(x => x.Lane)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+    }
+
     public DurableAction Lock(Ulid id, TimeSpan lockTimeout, DateTimeOffset now)
     {
         lock (_gate)
