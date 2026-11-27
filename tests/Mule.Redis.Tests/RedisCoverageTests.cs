@@ -30,6 +30,10 @@ public sealed class RedisCoverageTests : IAsyncLifetime
         action.Metadata = "{}";
         action.CorrelationId = "correlation";
         action.DeduplicationKey = "dedupe";
+        action.PayloadVersion = 3;
+        action.Tenant = TenantKey.From("tenant:north");
+        action.Resource = ResourceKey.From("payments.api");
+        action.DeadlineOnUtc = now.AddMinutes(5);
 
         var arguments = RedisMuleActionCodec.ToArguments(action, keys, TimeSpan.FromMinutes(1));
         var hash = ActionHash(action, keys);
@@ -39,6 +43,10 @@ public sealed class RedisCoverageTests : IAsyncLifetime
         Assert.Equal(action.Id, roundTrip.Id);
         Assert.Equal(action.LockedOnUtc.Value.ToUnixTimeMilliseconds(), roundTrip.LockedOnUtc.Value.ToUnixTimeMilliseconds());
         Assert.Equal(action.TerminalOnUtc.Value.ToUnixTimeMilliseconds(), roundTrip.TerminalOnUtc.Value.ToUnixTimeMilliseconds());
+        Assert.Equal(3, roundTrip.PayloadVersion);
+        Assert.Equal(action.Tenant, roundTrip.Tenant);
+        Assert.Equal(action.Resource, roundTrip.Resource);
+        Assert.Equal(action.DeadlineOnUtc.Value.ToUnixTimeMilliseconds(), roundTrip.DeadlineOnUtc.Value.ToUnixTimeMilliseconds());
         Assert.Null(RedisMuleActionCodec.FromHash(null));
         Assert.Null(RedisMuleActionCodec.FromHash([]));
         Assert.Throws<InvalidOperationException>(() => RedisMuleActionCodec.FromHash([new HashEntry("id", action.Id.ToString())]));
@@ -594,6 +602,9 @@ public sealed class RedisCoverageTests : IAsyncLifetime
             new("id", action.Id.ToString()), new("ct", action.ConcurrencyToken.ToString()),
             new("key", action.Key.Value), new("lane", action.Lane), new("laneDue", keys.LaneDue(action.Lane)),
             new("payload", action.Payload), new("payloadType", action.PayloadType),
+            new("payloadVersion", action.PayloadVersion),
+            new("tenant", action.Tenant?.Value ?? ""), new("resource", action.Resource?.Value ?? ""),
+            new("deadline", RedisMuleActionCodec.Milliseconds(action.DeadlineOnUtc)),
             new("metadata", action.Metadata ?? ""), new("correlation", action.CorrelationId ?? ""),
             new("dedupe", action.DeduplicationKey ?? ""), new("status", (int)action.Status),
             new("attempts", action.Attempts), new("error", action.LastError ?? ""),

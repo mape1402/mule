@@ -4,7 +4,7 @@ using StackExchange.Redis;
 
 internal static class RedisMuleActionCodec
 {
-    public const int ArgumentCount = 24;
+    public const int ArgumentCount = 28;
 
     public static RedisValue[] ToArguments(DurableAction action, RedisMuleKeyspace keyspace, TimeSpan lockTimeout)
     {
@@ -42,7 +42,11 @@ internal static class RedisMuleActionCodec
             Milliseconds(action.CompletedOnUtc),
             Milliseconds(action.CancelledOnUtc),
             Milliseconds(action.TerminalOnUtc),
-            Milliseconds(dueOnUtc)
+            Milliseconds(dueOnUtc),
+            action.Tenant?.Value ?? string.Empty,
+            action.Resource?.Value ?? string.Empty,
+            Math.Max(1, action.PayloadVersion),
+            Milliseconds(action.DeadlineOnUtc)
         ];
     }
 
@@ -60,6 +64,10 @@ internal static class RedisMuleActionCodec
             Lane = Value(values, "lane") ?? MuleSettings.DefaultLane,
             Payload = Value(values, "payload"),
             PayloadType = Value(values, "payloadType"),
+            PayloadVersion = Math.Max(1, Integer(values, "payloadVersion")),
+            Tenant = Key(values, "tenant", TenantKey.From),
+            Resource = Key(values, "resource", ResourceKey.From),
+            DeadlineOnUtc = Date(values, "deadline"),
             Metadata = Value(values, "metadata"),
             CorrelationId = Value(values, "correlation"),
             DeduplicationKey = Value(values, "dedupe"),
@@ -97,6 +105,16 @@ internal static class RedisMuleActionCodec
 
     private static int Integer(IReadOnlyDictionary<string, RedisValue> values, string name)
         => int.TryParse(Value(values, name), out var value) ? value : 0;
+
+    private static TKey? Key<TKey>(
+        IReadOnlyDictionary<string, RedisValue> values,
+        string name,
+        Func<string, TKey> create)
+        where TKey : struct
+    {
+        var value = Value(values, name);
+        return string.IsNullOrWhiteSpace(value) ? null : create(value);
+    }
 
     private static DateTimeOffset? Date(IReadOnlyDictionary<string, RedisValue> values, string name)
         => long.TryParse(Value(values, name), out var value)

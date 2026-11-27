@@ -15,7 +15,15 @@ public static class EntityFrameworkControlPlaneAgentBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.Services.Replace(ServiceDescriptor.Singleton<IControlPlaneJournal, EntityFrameworkControlPlaneJournal<TDbContext>>());
-        builder.Services.Replace(ServiceDescriptor.Singleton<IMuleLifecycleObserver, PersistedControlPlaneLifecycleObserver>());
+        var volatileObserver = builder.Services
+            .Where(descriptor =>
+                descriptor.ServiceType == typeof(IMuleLifecycleSubscriber)
+                && descriptor.ImplementationType == typeof(ControlPlaneAgentLifecycleObserver))
+            .ToArray();
+        foreach (var descriptor in volatileObserver)
+            builder.Services.Remove(descriptor);
+        builder.Services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IMuleLifecycleSubscriber, PersistedControlPlaneLifecycleObserver>());
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IMuleEntityFrameworkInterceptor, ControlPlaneJournalSaveChangesInterceptor>());
         return builder;
     }
