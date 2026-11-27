@@ -105,6 +105,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mule.Scheduling.Testing.Tes
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mule.Samples.Scheduling", "samples\Mule.Samples.Scheduling\Mule.Samples.Scheduling.csproj", "{E53B9876-31D6-443D-A95D-74CBC6F1664F}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mule.Scheduling.LoadTests", "benchmarks\Mule.Scheduling.LoadTests\Mule.Scheduling.LoadTests.csproj", "{CBE3F730-1010-484E-84A4-74D8854B81B0}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -679,6 +681,18 @@ Global
 		{E53B9876-31D6-443D-A95D-74CBC6F1664F}.Release|x64.Build.0 = Release|Any CPU
 		{E53B9876-31D6-443D-A95D-74CBC6F1664F}.Release|x86.ActiveCfg = Release|Any CPU
 		{E53B9876-31D6-443D-A95D-74CBC6F1664F}.Release|x86.Build.0 = Release|Any CPU
+		{CBE3F730-1010-484E-84A4-74D8854B81B0}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{CBE3F730-1010-484E-84A4-74D8854B81B0}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{CBE3F730-1010-484E-84A4-74D8854B81B0}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{CBE3F730-1010-484E-84A4-74D8854B81B0}.Debug|x64.Build.0 = Debug|Any CPU
+		{CBE3F730-1010-484E-84A4-74D8854B81B0}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{CBE3F730-1010-484E-84A4-74D8854B81B0}.Debug|x86.Build.0 = Debug|Any CPU
+		{CBE3F730-1010-484E-84A4-74D8854B81B0}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{CBE3F730-1010-484E-84A4-74D8854B81B0}.Release|Any CPU.Build.0 = Release|Any CPU
+		{CBE3F730-1010-484E-84A4-74D8854B81B0}.Release|x64.ActiveCfg = Release|Any CPU
+		{CBE3F730-1010-484E-84A4-74D8854B81B0}.Release|x64.Build.0 = Release|Any CPU
+		{CBE3F730-1010-484E-84A4-74D8854B81B0}.Release|x86.ActiveCfg = Release|Any CPU
+		{CBE3F730-1010-484E-84A4-74D8854B81B0}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -731,5 +745,6 @@ Global
 		{EC037976-388A-47FF-9F0E-A844D6249310} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{E3A29AFB-E3D5-42A9-BACA-4C63B4C30532} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{E53B9876-31D6-443D-A95D-74CBC6F1664F} = {5D20AA90-6969-D8BD-9DCD-8634F4692FDA}
+		{CBE3F730-1010-484E-84A4-74D8854B81B0} = {66320409-64EC-F7C5-3DEF-65E7510DAAD1}
 	EndGlobalSection
 EndGlobal
