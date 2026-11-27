@@ -9,15 +9,18 @@ internal sealed class MuleSchedulingCoordinator
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly MuleSchedulingSettings _settings;
     private readonly TimeProvider _timeProvider;
+    private readonly IReadOnlyCollection<IMuleSchedulingObserver> _observers;
 
     public MuleSchedulingCoordinator(
         IServiceScopeFactory scopeFactory,
         IOptions<MuleSchedulingSettings> settings,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        IEnumerable<IMuleSchedulingObserver> observers = null)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _settings = settings?.Value ?? throw new ArgumentNullException(nameof(settings));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _observers = observers?.ToArray() ?? Array.Empty<IMuleSchedulingObserver>();
     }
 
     public async Task RegisterDefaultsAsync(CancellationToken cancellationToken)
@@ -91,6 +94,8 @@ internal sealed class MuleSchedulingCoordinator
                     actionIds.ElementAt(index++),
                     _timeProvider.GetUtcNow(),
                     cancellationToken);
+                var updated = await storage.FindOccurrenceAsync(occurrence.Id, cancellationToken);
+                if (updated != null) await NotifyOccurrenceAsync(updated, cancellationToken);
             }
             return occurrences.Count;
         }
@@ -155,7 +160,7 @@ internal sealed class MuleSchedulingCoordinator
                 && await storage.HasActiveOccurrenceAsync(schedule.Id, cancellationToken))
                 terminalStatus = MuleTaskOccurrenceStatus.Skipped;
 
-            await storage.AddOccurrenceAsync(new MuleTaskOccurrence
+            var occurrence = await storage.AddOccurrenceAsync(new MuleTaskOccurrence
             {
                 ScheduleId = schedule.Id,
                 ScheduleRevision = schedule.Revision,
@@ -173,6 +178,7 @@ internal sealed class MuleSchedulingCoordinator
                 UpdatedOnUtc = now,
                 CompletedOnUtc = terminalStatus == MuleTaskOccurrenceStatus.Skipped ? now : null
             }, cancellationToken);
+            await NotifyOccurrenceAsync(occurrence, cancellationToken);
             generated++;
         }
 
@@ -194,6 +200,14 @@ internal sealed class MuleSchedulingCoordinator
             generated,
             status,
             now,
+            cancellationToken);
+        schedule.NextOccurrenceOnUtc = status == MuleScheduleStatus.Active ? next : null;
+        schedule.Occurrences += generated;
+        schedule.Status = status;
+        schedule.UpdatedOnUtc = now;
+        await MuleSchedulingObservers.NotifyAsync(
+            _observers,
+            new(MuleSchedulingEventKind.ScheduleChanged, now, Schedule: schedule),
             cancellationToken);
         return generated;
     }
@@ -273,4 +287,10 @@ internal sealed class MuleSchedulingCoordinator
         => _settings.CompletedOccurrenceRetention > TimeSpan.Zero
             ? _settings.CompletedOccurrenceRetention
             : TimeSpan.FromDays(30);
+
+    private ValueTask NotifyOccurrenceAsync(MuleTaskOccurrence occurrence, CancellationToken cancellationToken)
+        => MuleSchedulingObservers.NotifyAsync(
+            _observers,
+            new(MuleSchedulingEventKind.OccurrenceChanged, _timeProvider.GetUtcNow(), Occurrence: occurrence),
+            cancellationToken);
 }
