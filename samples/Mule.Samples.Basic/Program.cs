@@ -16,6 +16,16 @@ var host = Host.CreateDefaultBuilder(args)
         services.AddSingleton<ReceiptGateway>();
         services.AddMule(mule => mule
             .UseInMemory()
+            .UseCleanup(cleanup => cleanup
+                .Scheduled()
+                .Every(TimeSpan.FromMinutes(10))
+                .WithBatchSize(500)
+                .WithMaxBatchesPerCycle(4)
+                .Retain(DurableActionStatus.Completed, TimeSpan.FromDays(7))
+                .Retain(DurableActionStatus.Failed, TimeSpan.FromDays(30))
+                .KeepForever(DurableActionStatus.Cancelled)
+                .ForLane("payments", lane => lane
+                    .Retain(DurableActionStatus.Completed, TimeSpan.FromDays(1))))
             .AddActionsFromAssemblyContaining<SendReceiptAction>());
     })
     .Build();

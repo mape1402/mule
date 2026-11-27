@@ -789,7 +789,7 @@ The worker claims and materializes batches; it does not process pending schedule
 
 ## Dispatcher Settings
 
-Configure concurrency, retry, recovery, locking, and cleanup through `MuleSettings`:
+Configure concurrency, retry, recovery, and locking through `MuleSettings`. Cleanup has a chained policy API described in [Cleanup policies](#cleanup-policies):
 
 ```csharp
 services.AddMule(mule => mule
@@ -813,10 +813,6 @@ services.AddMule(mule => mule
         settings.MaxAttempts = 10;
         settings.RetryDelay = TimeSpan.FromSeconds(30);
         settings.LockTimeout = TimeSpan.FromMinutes(5);
-        settings.CleanupMode = MuleCleanupMode.Scheduled;
-        settings.CleanupInterval = TimeSpan.FromMinutes(10);
-        settings.CompletedRetention = TimeSpan.FromDays(1);
-
         settings.Lanes["payments"] = new MuleLaneSettings
         {
             WorkerCount = 2,
@@ -1032,13 +1028,82 @@ CrowCast messages are deliberately not a second source of truth. They contain ac
 
 See [`samples/Mule.Samples.CrowCast`](samples/Mule.Samples.CrowCast) for a two-replica SQLite example that forces spillover. The [`benchmarks`](benchmarks) directory contains both the end-to-end SQL Server load test and the routing microbenchmark.
 
-`CleanupMode` controls completed action retention:
+## Cleanup Policies
 
-- `Disabled`: completed actions are kept for audit/history.
-- `Polling`: cleanup runs every `CleanupInterval`.
-- `Scheduled`: cleanup wakes when completed actions reach `CompletedRetention`.
+Cleanup can retain or remove terminal actions independently by status and lane. Configuration stays on the same `AddMule` chain:
 
-Cleanup is batch-oriented. `CleanupBatchSize` controls how many completed actions can be removed per storage operation.
+```csharp
+services.AddMule(mule => mule
+    .UseEntityFrameworkCore<AppDbContext>()
+    .UseCleanup(cleanup => cleanup
+        .Scheduled()
+        .Every(TimeSpan.FromMinutes(10))
+        .WithBatchSize(500)
+        .WithMaxBatchesPerCycle(4)
+        .YieldBetweenBatches(TimeSpan.FromMilliseconds(10))
+        .Retain(DurableActionStatus.Completed, TimeSpan.FromDays(7))
+        .Retain(DurableActionStatus.Failed, TimeSpan.FromDays(30))
+        .KeepForever(DurableActionStatus.Cancelled)
+        .ForLane("payments", lane => lane
+            .Every(TimeSpan.FromMinutes(2))
+            .WithBatchSize(1_000)
+            .Retain(DurableActionStatus.Completed, TimeSpan.FromDays(1))))
+    .AddActionsFromAssemblyContaining<CapturePaymentAction>());
+```
+
+Only terminal statuses can be cleanup targets: `Completed`, `Failed`, and `Cancelled`. Mule rejects cleanup rules for `Pending` or `Locked` actions.
+
+### Modes
+
+| Mode | Behavior |
+| --- | --- |
+| `Disabled()` | Keeps all actions. No cleanup worker performs storage reads. |
+| `Scheduled()` | Scans once at startup, then sleeps until the oldest eligible partition is due or a terminal transition signals it. This avoids constant polling when no cleanup is pending. |
+| `Polling()` | Evaluates configured partitions at their interval. Use this when other processes can write terminal actions without signaling the current replica. |
+
+Each replica may host the cleanup worker. Storage operations are idempotent and concurrency-safe, so replicas can race without double-deleting or failing the worker. Cleanup reads partitions and deletes records in batches; it never walks terminal actions one by one.
+
+### Policy inheritance
+
+Mule resolves each lane/status partition from most specific to least specific:
+
+1. The lane retention configured with `ForLane(...).Retain(...)` or `KeepForever(...)`.
+2. The global retention configured with `Retain(...)` or `KeepForever(...)`.
+3. For `Completed` only, the legacy `CompletedRetention` value.
+
+Lane values for interval, batch size, maximum batches, and yield also override global values. A status with no retention rule is preserved indefinitely. `KeepForever` is an explicit override and is useful when one lane or status is audit data.
+
+| API | Purpose |
+| --- | --- |
+| `Every(interval)` | Polling cadence and default wake-up cadence. The value must be positive. |
+| `WithBatchSize(size)` | Maximum rows deleted by one storage call. |
+| `WithMaxBatchesPerCycle(count)` | Bounds how much one partition can delete before yielding to other work. |
+| `YieldBetweenBatches(delay)` | Optional pause between full batches to reduce storage pressure. |
+| `Retain(status, duration)` | Deletes terminal actions older than the duration. Zero means eligible immediately. |
+| `KeepForever(status)` | Disables deletion for the status at that policy level. |
+| `ForLane(name, configure)` | Overrides global settings for one lane. Lane matching is case-insensitive. |
+
+Failed actions with an active scheduled replay are protected from cleanup until that replay is no longer active. This keeps replay materialization from losing its source. Completion, terminal failure, and cancellation signal scheduled cleanup after their durable state is stored.
+
+### Backward compatibility
+
+The existing settings remain supported:
+
+```csharp
+services.Configure<MuleSettings>(settings =>
+{
+    settings.CleanupMode = MuleCleanupMode.Scheduled;
+    settings.CleanupInterval = TimeSpan.FromMinutes(10);
+    settings.CompletedRetention = TimeSpan.FromDays(1);
+    settings.CleanupBatchSize = 500;
+});
+```
+
+When `UseCleanup(...)` is not called, Mule uses this legacy completed-only flow unchanged. When the chained API is present, it controls the mode and advanced policies; legacy values remain fallbacks for omitted global interval, batch size, and `Completed` retention. Existing `UseCleanup(MuleCleanupMode)` calls also continue to work.
+
+Advanced policies require a storage provider that implements `IMuleCleanupStorage`. Mule's InMemory, EF Core, Redis, FastLane InMemory, and FastLane Redis providers support it. A custom provider that uses advanced cleanup receives a clear startup/runtime error until it implements that capability.
+
+EF Core hosts must add a migration after upgrading. The Mule model adds `TerminalOnUtc` cleanup indexes for `(Status, TerminalOnUtc, Id)` and `(Lane, Status, TerminalOnUtc, Id)`. The host still owns the model and can extend the entity mapping through `MuleEntityFrameworkOptions`; Mule does not replace the application `DbContext`.
 
 Mule uses atomic storage claims and locks so multiple service replicas can run workers at the same time without intentionally executing the same locked action concurrently. Actions should still be idempotent because Mule provides at-least-once execution.
 
