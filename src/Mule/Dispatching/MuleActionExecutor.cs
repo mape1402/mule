@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Mule.Diagnostics;
+using Mule.Execution;
 using Mule.Lifecycle;
 
 internal sealed class MuleActionExecutor : IMuleActionExecutor
@@ -214,7 +215,21 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
             if (!registry.TryGetHandler(action.Key, out var handler))
                 throw new InvalidOperationException($"No Mule handler is registered for action key '{action.Key}'.");
 
-            deferral = await handler.ExecuteAsync(action, scope.ServiceProvider, cancellationToken);
+            var filterContext = new MuleExecutionFilterContext(action, scope.ServiceProvider);
+            MuleExecutionDelegate pipeline = async token =>
+            {
+                var handlerDeferral = await handler.ExecuteAsync(action, scope.ServiceProvider, token);
+                if (handlerDeferral != null)
+                    filterContext.DeferUntil(handlerDeferral.NotBeforeUtc, handlerDeferral.Reason);
+            };
+            foreach (var filter in scope.ServiceProvider.GetServices<IMuleExecutionFilter>().Reverse())
+            {
+                var next = pipeline;
+                pipeline = token => filter.ExecuteAsync(filterContext, next, token);
+            }
+
+            await pipeline(cancellationToken);
+            deferral = filterContext.GetDeferral();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -226,7 +241,7 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
             var nextAttempt = action.Attempts + 1;
             var retryPolicy = GetRetryPolicy(action.Lane);
             var now = _timeProvider.GetUtcNow();
-            nextAttemptOnUtc = nextAttempt >= retryPolicy.MaxAttempts
+            nextAttemptOnUtc = ex is MuleNonRetryableException || nextAttempt >= retryPolicy.MaxAttempts
                 ? null
                 : now.Add(retryPolicy.GetDelay(nextAttempt));
 

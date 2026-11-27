@@ -15,6 +15,9 @@
     <ProjectReference Include="..\..\src\Mule.ControlPlane.Storage.EntityFrameworkCore\Mule.ControlPlane.Storage.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\..\src\Mule.ControlPlane.Transport.Local\Mule.ControlPlane.Transport.Local.csproj" />
     <ProjectReference Include="..\..\src\Mule.ControlPlane.Web\Mule.ControlPlane.Web.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Governance\Mule.Governance.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Governance.ControlPlane\Mule.Governance.ControlPlane.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Governance.ControlPlane.Web\Mule.Governance.ControlPlane.Web.csproj" />
     <ProjectReference Include="..\..\src\Mule.Scheduling\Mule.Scheduling.csproj" />
     <ProjectReference Include="..\..\src\Mule.Scheduling.EntityFrameworkCore\Mule.Scheduling.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\..\src\Mule.Scheduling.ControlPlane\Mule.Scheduling.ControlPlane.csproj" />
