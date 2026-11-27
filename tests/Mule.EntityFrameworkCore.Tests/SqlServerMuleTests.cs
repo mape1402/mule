@@ -222,6 +222,76 @@ public sealed class SqlServerMuleTests
     }
 
     [SqlServerFact]
+    public async Task AdvancedCleanup_Should_Filter_Lane_And_Status_And_Protect_Active_Replay()
+    {
+        using var database = SqlServerTestDatabase.Create();
+        using var host = CreateHost(database.ConnectionString);
+        await EnsureDatabaseAsync(host);
+        var now = DateTimeOffset.UtcNow;
+        var completed = CreateTerminalAction(
+            "advanced-completed",
+            "payments",
+            DurableActionStatus.Completed,
+            now.AddDays(-3));
+        var recent = CreateTerminalAction(
+            "advanced-recent",
+            "payments",
+            DurableActionStatus.Completed,
+            now.AddMinutes(-5));
+        var failed = CreateTerminalAction(
+            "advanced-failed",
+            "payments",
+            DurableActionStatus.Failed,
+            now.AddDays(-3));
+        var cancelled = CreateTerminalAction(
+            "advanced-cancelled",
+            "notifications",
+            DurableActionStatus.Cancelled,
+            now.AddDays(-3));
+
+        using (var scope = host.Services.CreateScope())
+        {
+            var storage = scope.ServiceProvider.GetRequiredService<IMuleStorage>();
+            await storage.AddRangeAsync([completed, recent, failed, cancelled]);
+            await storage.SaveChangesAsync();
+            var replay = await scope.ServiceProvider.GetRequiredService<IMuleReplayStorage>().ScheduleAsync(
+                failed.Id,
+                new MuleReplayRequest
+                {
+                    RequestId = Ulid.NewUlid(),
+                    RequestedBy = "sql-cleanup-test"
+                },
+                now);
+            Assert.Equal(MuleReplayOutcome.Scheduled, replay.Outcome);
+        }
+
+        using (var scope = host.Services.CreateScope())
+        {
+            var cleanup = Assert.IsAssignableFrom<IMuleCleanupStorage>(
+                scope.ServiceProvider.GetRequiredService<IMuleStorage>());
+            var partitions = await cleanup.ReadCleanupPartitionsAsync();
+
+            Assert.Contains(partitions, partition =>
+                partition.Lane == "payments" && partition.Status == DurableActionStatus.Completed);
+            Assert.Equal(1, await cleanup.CleanAsync(new MuleCleanupRequest(
+                "payments", DurableActionStatus.Completed, now.AddDays(-1), 100)));
+            Assert.Equal(0, await cleanup.CleanAsync(new MuleCleanupRequest(
+                "payments", DurableActionStatus.Failed, now.AddDays(-1), 100)));
+            Assert.Equal(1, await cleanup.CleanAsync(new MuleCleanupRequest(
+                "notifications", DurableActionStatus.Cancelled, now.AddDays(-1), 100)));
+        }
+
+        using var verificationScope = host.Services.CreateScope();
+        var verificationDb = verificationScope.ServiceProvider.GetRequiredService<MuleDbContext>();
+        var remaining = await verificationDb.Actions.AsNoTracking().Select(action => action.Id).ToArrayAsync();
+
+        Assert.DoesNotContain(completed.Id, remaining);
+        Assert.Contains(recent.Id, remaining);
+        Assert.Contains(failed.Id, remaining);
+        Assert.DoesNotContain(cancelled.Id, remaining);
+    }
+
+    [SqlServerFact]
     public async Task Replay_Should_Remain_Idempotent_Across_Replicas()
     {
         using var database = SqlServerTestDatabase.Create();
@@ -315,6 +385,25 @@ public sealed class SqlServerMuleTests
         await db.SaveChangesAsync();
         return action.Id;
     }
+
+    private static DurableAction CreateTerminalAction(
+        string payload,
+        string lane,
+        DurableActionStatus status,
+        DateTimeOffset terminalOnUtc)
+        => new()
+        {
+            Key = Key,
+            Lane = lane,
+            Payload = $"\"{payload}\"",
+            PayloadType = typeof(TestPayload).AssemblyQualifiedName,
+            Status = status,
+            CreatedOnUtc = terminalOnUtc.AddMinutes(-1),
+            CompletedOnUtc = status == DurableActionStatus.Completed ? terminalOnUtc : null,
+            CancelledOnUtc = status == DurableActionStatus.Cancelled ? terminalOnUtc : null,
+            TerminalOnUtc = terminalOnUtc,
+            LastError = status == DurableActionStatus.Failed ? "planned" : null
+        };
 
     private sealed record TestPayload(string Value);
 
