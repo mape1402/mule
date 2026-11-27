@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.Governance.ControlPlane</PackageId>
+    <Title>Mule Governance Control Plane Integration</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Governance events, projections, commands, and local or central operations for Mule.</Description>
+    <PackageTags>$(PackageTags);governance;control-plane;operations</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mule.Governance.ControlPlane.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Mule.Governance\Mule.Governance.csproj" />
+    <ProjectReference Include="..\Mule.ControlPlane.Agent\Mule.ControlPlane.Agent.csproj" />
+    <ProjectReference Include="..\Mule.ControlPlane.Server\Mule.ControlPlane.Server.csproj" />
+  </ItemGroup>
+</Project>

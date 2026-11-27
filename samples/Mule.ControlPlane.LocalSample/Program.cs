@@ -6,6 +6,7 @@ using Mule.ControlPlane.Agent;
 using Mule.ControlPlane.Server;
 using Mule.ControlPlane.Storage.EntityFrameworkCore;
 using Mule.EntityFrameworkCore;
+using Mule.Governance.ControlPlane;
 using Mule.Scheduling;
 using Mule.Scheduling.ControlPlane;
 
@@ -27,6 +28,7 @@ builder.Services.AddMuleControlPlane(controlPlane => controlPlane
         options.AgentOfflineAfter = TimeSpan.FromSeconds(20);
     })
     .UseEntityFrameworkCore(options => options.UseSqlite(controlPlaneDatabase))
+    .UseMuleGovernance()
     .UseMuleScheduling()
     .UseWeb(options =>
     {
@@ -34,7 +36,8 @@ builder.Services.AddMuleControlPlane(controlPlane => controlPlane
         options.RoutePrefix = "operations";
         options.RequireAuthorization = false;
     })
-    .UseMuleSchedulingWeb());
+    .UseMuleSchedulingWeb()
+    .UseMuleGovernanceWeb());
 builder.Services.AddScoped<PaymentService>();
 builder.Services.AddMule(mule => mule
     .UseEntityFrameworkCore<SampleRuntimeDbContext>()
@@ -43,6 +46,22 @@ builder.Services.AddMule(mule => mule
         options.MaxDegreeOfParallelism = 16;
         options.CleanupMode = MuleCleanupMode.Disabled;
     })
+    .UseGovernance(governance => governance
+        .ConfigureDefault(policy =>
+        {
+            policy.AdaptiveConcurrency = true;
+            policy.InitialConcurrency = 8;
+            policy.MinimumConcurrency = 2;
+            policy.MaximumConcurrency = 32;
+            policy.IncreaseEverySuccesses = 10;
+            policy.CircuitFailureThreshold = 5;
+            policy.CircuitBreakDuration = TimeSpan.FromSeconds(10);
+        })
+        .ForLane("payments", policy =>
+        {
+            policy.MaxConcurrency = 6;
+            policy.CapacityRetryDelay = TimeSpan.FromMilliseconds(150);
+        }))
     .For<PaymentService, CapturePayment>(SampleActions.CapturePayment,
         (service, context, cancellationToken) => service.CaptureAsync(context, cancellationToken))
     .UseScheduling(scheduling => scheduling
@@ -68,6 +87,7 @@ builder.Services.AddMule(mule => mule
         options.DispatchInterval = TimeSpan.FromSeconds(1);
         options.HeartbeatInterval = TimeSpan.FromSeconds(5);
     }, agent => agent
+        .UseMuleGovernance()
         .UseMuleScheduling()
         .UseEntityFrameworkCoreJournal<SampleRuntimeDbContext>()
         .UseLocalTransport()));
