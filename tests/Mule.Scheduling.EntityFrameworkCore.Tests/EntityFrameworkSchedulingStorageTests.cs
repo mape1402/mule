@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Mule.Configuration;
 using Mule.Scheduling;
+using Mule.Scheduling.EntityFrameworkCore;
 
 public sealed class EntityFrameworkSchedulingStorageTests : IAsyncLifetime
 {
@@ -13,6 +14,8 @@ public sealed class EntityFrameworkSchedulingStorageTests : IAsyncLifetime
     private const string ConnectionString = "Data Source=MuleSchedulingStorageTests;Mode=Memory;Cache=Shared";
     private readonly SqliteConnection _connection = new(ConnectionString);
     private readonly CompletionRaceInterceptor _completionRace = new();
+    private readonly SaveRaceInterceptor _saveRace = new();
+    private readonly ForcedConcurrencyInterceptor _forcedConcurrency = new();
     private ServiceProvider _provider;
 
     public async Task InitializeAsync()
@@ -21,7 +24,7 @@ public sealed class EntityFrameworkSchedulingStorageTests : IAsyncLifetime
         var services = new ServiceCollection();
         services.AddDbContext<TestDbContext>(options => options
             .UseSqlite(ConnectionString)
-            .AddInterceptors(_completionRace));
+            .AddInterceptors(_completionRace, _saveRace, _forcedConcurrency));
         services.AddMule(mule => mule
             .UseEntityFrameworkCore<TestDbContext>()
             .UseScheduling(scheduling => scheduling
@@ -91,6 +94,90 @@ public sealed class EntityFrameworkSchedulingStorageTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ScheduleStateQueriesAndDeletionRespectActiveOccurrences()
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var storage = scope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        var schedule = await storage.UpsertScheduleAsync(CreateSchedule("state"));
+
+        Assert.Equal(Now, await storage.GetNextScheduleOnUtcAsync(Now));
+        var paused = await storage.UpdateScheduleStateAsync(
+            schedule.Name, MuleScheduleStatus.Paused, null, Now.AddMinutes(1));
+        Assert.Equal(MuleScheduleStatus.Paused, paused.Status);
+        Assert.Equal(2, paused.Revision);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await storage.UpdateScheduleStateAsync(
+            MuleTaskName.From("missing"), MuleScheduleStatus.Paused, null, Now));
+        Assert.False(await storage.DeleteScheduleAsync(MuleTaskName.From("missing")));
+
+        var occurrence = CreateOccurrence("state-active");
+        occurrence.ScheduleId = schedule.Id;
+        occurrence = await storage.AddOccurrenceAsync(occurrence);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await storage.DeleteScheduleAsync(schedule.Name));
+        await storage.MarkOccurrenceFailedAsync(occurrence.Id, "expected", Now.AddMinutes(2));
+        Assert.True(await storage.DeleteScheduleAsync(schedule.Name));
+        Assert.False(await storage.DeleteScheduleAsync(schedule.Name));
+    }
+
+    [Fact]
+    public async Task OccurrenceLeaseAndLifecycleTransitionsPersistEveryState()
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var storage = scope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        var occurrence = await storage.AddOccurrenceAsync(CreateOccurrence("lifecycle"));
+        Assert.Equal(occurrence.Id, (await storage.AddOccurrenceAsync(CreateOccurrence("lifecycle"))).Id);
+        Assert.Equal(Now, await storage.GetNextOccurrenceOnUtcAsync(Now));
+
+        var claimed = Assert.Single(await storage.ClaimPendingOccurrencesAsync(
+            Now, "replica", 0, TimeSpan.FromMinutes(1)));
+        Assert.False(await storage.ReleaseOccurrenceAsync(
+            occurrence.Id, Ulid.NewUlid(), Now.AddMinutes(1), "wrong", Now));
+        Assert.True(await storage.ReleaseOccurrenceAsync(
+            occurrence.Id, claimed.ClaimToken!.Value, Now.AddMinutes(1), "retry", Now));
+        Assert.Equal(Now.AddMinutes(1), await storage.GetNextOccurrenceOnUtcAsync(Now));
+
+        claimed = Assert.Single(await storage.ClaimPendingOccurrencesAsync(
+            Now.AddMinutes(1), "replica", 1, TimeSpan.FromMinutes(1)));
+        var actionId = Ulid.NewUlid();
+        Assert.False(await storage.MarkOccurrenceEnqueuedAsync(
+            occurrence.Id, Ulid.NewUlid(), actionId, Now.AddMinutes(1)));
+        Assert.True(await storage.MarkOccurrenceEnqueuedAsync(
+            occurrence.Id, claimed.ClaimToken!.Value, actionId, Now.AddMinutes(1)));
+        await storage.MarkOccurrenceRetryingAsync(occurrence.Id, actionId, "transient", Now.AddMinutes(2));
+        await storage.MarkOccurrenceRunningAsync(occurrence.Id, actionId, Now.AddMinutes(3));
+        await storage.MarkOccurrenceCompletedAsync(occurrence.Id, Now.AddMinutes(4));
+
+        var stored = await storage.FindOccurrenceAsync(occurrence.Id);
+        Assert.Equal(MuleTaskOccurrenceStatus.Completed, stored!.Status);
+        Assert.Equal(1, stored.MaterializationAttempts);
+        Assert.Equal("transient", stored.LastError);
+        Assert.False(await storage.ReleaseOccurrenceAsync(
+            Ulid.NewUlid(), Ulid.NewUlid(), Now, "missing", Now));
+        Assert.Equal(0, await storage.CleanOccurrencesAsync(Now.AddDays(-1), 0));
+    }
+
+    [Fact]
+    public async Task AdvancingScheduleRequiresItsCurrentLease()
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var storage = scope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        var schedule = await storage.UpsertScheduleAsync(CreateSchedule("advance"));
+        var claimed = Assert.Single(await storage.ClaimDueSchedulesAsync(
+            Now, "replica", 0, TimeSpan.FromMinutes(1)));
+
+        Assert.False(await storage.AdvanceScheduleAsync(
+            schedule.Id, Ulid.NewUlid(), Now.AddHours(1), 1, MuleScheduleStatus.Active, Now));
+        Assert.False(await storage.AdvanceScheduleAsync(
+            Ulid.NewUlid(), claimed.ClaimToken!.Value, Now.AddHours(1), 1, MuleScheduleStatus.Active, Now));
+        Assert.True(await storage.AdvanceScheduleAsync(
+            schedule.Id, claimed.ClaimToken!.Value, Now.AddHours(1), 2, MuleScheduleStatus.Active, Now));
+
+        var stored = await storage.FindScheduleAsync(schedule.Name);
+        Assert.Equal(2, stored!.Occurrences);
+        Assert.Equal(Now.AddHours(1), stored.NextOccurrenceOnUtc);
+        Assert.Null(stored.ClaimToken);
+    }
+
+    [Fact]
     public async Task TwoReplicasCannotClaimTheSameScheduleOrOccurrence()
     {
         Ulid occurrenceId;
@@ -124,6 +211,7 @@ public sealed class EntityFrameworkSchedulingStorageTests : IAsyncLifetime
 
         await storage.MarkOccurrenceRunningAsync(occurrence.Id, actionId, Now);
         await storage.MarkOccurrenceCompletedAsync(occurrence.Id, Now);
+        await storage.MarkOccurrenceCompletedAsync(occurrence.Id, Now.AddSeconds(1));
         Assert.True(await storage.MarkOccurrenceEnqueuedAsync(occurrence.Id, claimed.ClaimToken!.Value, actionId, Now));
 
         var stored = await storage.FindOccurrenceAsync(occurrence.Id);
@@ -210,6 +298,187 @@ public sealed class EntityFrameworkSchedulingStorageTests : IAsyncLifetime
         conflict.TaskKey = MuleTaskKey.From("tests.other.v1");
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await storage.AddOccurrenceAsync(conflict));
+
+        await storage.UpsertScheduleAsync(CreateSchedule("schedule-identity"));
+        var scheduleConflict = CreateSchedule("schedule-identity");
+        scheduleConflict.TaskKey = MuleTaskKey.From("tests.other.v1");
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await storage.UpsertScheduleAsync(scheduleConflict));
+    }
+
+    [Fact]
+    public async Task ConcurrentScheduleInsertReturnsTheWinningSchedule()
+    {
+        await using var firstScope = _provider.CreateAsyncScope();
+        await using var secondScope = _provider.CreateAsyncScope();
+        var first = firstScope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        var second = secondScope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        _saveRace.Arm<MuleSchedule>(EntityState.Added);
+
+        var losingWrite = first.UpsertScheduleAsync(CreateSchedule("schedule-insert-race")).AsTask();
+        await _saveRace.WaitUntilSavingAsync();
+        var winner = await second.UpsertScheduleAsync(CreateSchedule("schedule-insert-race"));
+        _saveRace.Release();
+        var recovered = await losingWrite;
+
+        Assert.Equal(winner.Id, recovered.Id);
+    }
+
+    [Fact]
+    public async Task ConcurrentScheduleInsertRejectsAConflictingTask()
+    {
+        await using var firstScope = _provider.CreateAsyncScope();
+        await using var secondScope = _provider.CreateAsyncScope();
+        var first = firstScope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        var second = secondScope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        var requested = CreateSchedule("schedule-conflict-race");
+        var winning = CreateSchedule("schedule-conflict-race");
+        winning.TaskKey = MuleTaskKey.From("tests.competing-task.v1");
+        _saveRace.Arm<MuleSchedule>(EntityState.Added);
+
+        var losingWrite = first.UpsertScheduleAsync(requested).AsTask();
+        await _saveRace.WaitUntilSavingAsync();
+        await second.UpsertScheduleAsync(winning);
+        _saveRace.Release();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => losingWrite);
+    }
+
+    [Fact]
+    public async Task ConcurrentOccurrenceInsertIsIdempotentAndProtectsTaskIdentity()
+    {
+        await using var firstScope = _provider.CreateAsyncScope();
+        await using var secondScope = _provider.CreateAsyncScope();
+        var first = firstScope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        var second = secondScope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        _saveRace.Arm<MuleTaskOccurrence>(EntityState.Added);
+
+        var losingWrite = first.AddOccurrenceAsync(CreateOccurrence("occurrence-insert-race")).AsTask();
+        await _saveRace.WaitUntilSavingAsync();
+        var winner = await second.AddOccurrenceAsync(CreateOccurrence("occurrence-insert-race"));
+        _saveRace.Release();
+        Assert.Equal(winner.Id, (await losingWrite).Id);
+
+        await using var thirdScope = _provider.CreateAsyncScope();
+        await using var fourthScope = _provider.CreateAsyncScope();
+        var third = thirdScope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        var fourth = fourthScope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        var requested = CreateOccurrence("occurrence-conflict-race");
+        var winning = CreateOccurrence("occurrence-conflict-race");
+        winning.TaskKey = MuleTaskKey.From("tests.competing-task.v1");
+        _saveRace.Arm<MuleTaskOccurrence>(EntityState.Added);
+        var conflictingWrite = third.AddOccurrenceAsync(requested).AsTask();
+        await _saveRace.WaitUntilSavingAsync();
+        await fourth.AddOccurrenceAsync(winning);
+        _saveRace.Release();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => conflictingWrite);
+    }
+
+    [Fact]
+    public async Task StateUpdatesReportOptimisticConcurrencyFailures()
+    {
+        MuleTaskName name = MuleTaskName.From("schedule-update-race");
+        await using (var setup = _provider.CreateAsyncScope())
+            await setup.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>()
+                .UpsertScheduleAsync(CreateSchedule(name.Value));
+        await using var firstScope = _provider.CreateAsyncScope();
+        await using var secondScope = _provider.CreateAsyncScope();
+        var first = firstScope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        var second = secondScope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        _saveRace.Arm<MuleSchedule>(EntityState.Modified);
+
+        var losingUpdate = first.UpdateScheduleStateAsync(
+            name, MuleScheduleStatus.Paused, null, Now.AddMinutes(1)).AsTask();
+        await _saveRace.WaitUntilSavingAsync();
+        await second.UpdateScheduleStateAsync(
+            name, MuleScheduleStatus.Disabled, null, Now.AddMinutes(2));
+        _saveRace.Release();
+
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => losingUpdate);
+    }
+
+    [Fact]
+    public async Task OccurrenceUpdatesStopAfterTheConfiguredConcurrencyBudget()
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var storage = scope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        var occurrence = await storage.AddOccurrenceAsync(CreateOccurrence("forced-concurrency"));
+        _forcedConcurrency.Arm(5);
+
+        await storage.MarkOccurrenceCompletedAsync(occurrence.Id, Now.AddMinutes(1));
+
+        Assert.Equal(MuleTaskOccurrenceStatus.Pending, (await storage.FindOccurrenceAsync(occurrence.Id))!.Status);
+
+        await storage.MarkOccurrenceCompletedAsync(Ulid.NewUlid(), Now);
+    }
+
+    [Fact]
+    public async Task ClaimedMutationStopsAfterAConcurrencyConflict()
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var storage = scope.ServiceProvider.GetRequiredService<IMuleSchedulingStorage>();
+        var occurrence = await storage.AddOccurrenceAsync(CreateOccurrence("claimed-conflict"));
+        var claimed = Assert.Single(await storage.ClaimPendingOccurrencesAsync(
+            Now, "replica", 1, TimeSpan.FromMinutes(1)));
+        _forcedConcurrency.Arm(1);
+
+        Assert.False(await storage.MarkOccurrenceEnqueuedAsync(
+            occurrence.Id, claimed.ClaimToken!.Value, Ulid.NewUlid(), Now));
+    }
+
+    [Fact]
+    public void ScheduleClaimRecheckRejectsChangedRows()
+    {
+        var schedule = CreateSchedule("eligibility");
+        Assert.True(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimSchedule(schedule, Now));
+        Assert.False(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimSchedule(null, Now));
+
+        schedule.Status = MuleScheduleStatus.Paused;
+        Assert.False(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimSchedule(schedule, Now));
+        schedule.Status = MuleScheduleStatus.Active;
+        schedule.NextOccurrenceOnUtc = null;
+        Assert.False(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimSchedule(schedule, Now));
+        schedule.NextOccurrenceOnUtc = Now.AddSeconds(1);
+        Assert.False(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimSchedule(schedule, Now));
+        schedule.NextOccurrenceOnUtc = Now;
+        schedule.ClaimToken = Ulid.NewUlid();
+        schedule.ClaimExpiresOnUtc = null;
+        Assert.False(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimSchedule(schedule, Now));
+        schedule.ClaimExpiresOnUtc = Now.AddSeconds(1);
+        Assert.False(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimSchedule(schedule, Now));
+        schedule.ClaimExpiresOnUtc = Now;
+        Assert.True(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimSchedule(schedule, Now));
+    }
+
+    [Fact]
+    public void OccurrenceClaimRecheckRejectsChangedRows()
+    {
+        var occurrence = CreateOccurrence("eligibility");
+        Assert.True(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimOccurrence(occurrence, Now));
+        Assert.False(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimOccurrence(null, Now));
+
+        occurrence.NotBeforeUtc = Now.AddSeconds(1);
+        Assert.False(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimOccurrence(occurrence, Now));
+        occurrence.NotBeforeUtc = Now;
+        occurrence.Status = MuleTaskOccurrenceStatus.Completed;
+        Assert.False(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimOccurrence(occurrence, Now));
+        occurrence.Status = MuleTaskOccurrenceStatus.Claimed;
+        occurrence.ClaimExpiresOnUtc = null;
+        Assert.False(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimOccurrence(occurrence, Now));
+        occurrence.ClaimExpiresOnUtc = Now.AddSeconds(1);
+        Assert.False(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimOccurrence(occurrence, Now));
+        occurrence.ClaimExpiresOnUtc = Now;
+        Assert.True(EntityFrameworkMuleSchedulingStorage<TestDbContext>.CanClaimOccurrence(occurrence, Now));
+    }
+
+    [Fact]
+    public void ClaimTokenMatchingRequiresAPresentExactToken()
+    {
+        var token = Ulid.NewUlid();
+
+        Assert.False(EntityFrameworkMuleSchedulingStorage<TestDbContext>.HasClaim(null, token));
+        Assert.False(EntityFrameworkMuleSchedulingStorage<TestDbContext>.HasClaim(Ulid.NewUlid(), token));
+        Assert.True(EntityFrameworkMuleSchedulingStorage<TestDbContext>.HasClaim(token, token));
     }
 
     private static MuleSchedule CreateSchedule(string name) => new()
@@ -275,5 +544,63 @@ public sealed class EntityFrameworkSchedulingStorageTests : IAsyncLifetime
 
         private static TaskCompletionSource NewSignal()
             => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class SaveRaceInterceptor : SaveChangesInterceptor
+    {
+        private TaskCompletionSource _entered = NewSignal();
+        private TaskCompletionSource _release = NewSignal();
+        private Type _entityType;
+        private EntityState _state;
+        private int _armed;
+
+        public void Arm<TEntity>(EntityState state)
+        {
+            _entered = NewSignal();
+            _release = NewSignal();
+            _entityType = typeof(TEntity);
+            _state = state;
+            Volatile.Write(ref _armed, 1);
+        }
+
+        public Task WaitUntilSavingAsync() => _entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        public void Release() => _release.TrySetResult();
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            var matches = eventData.Context?.ChangeTracker.Entries()
+                .Any(entry => entry.Entity.GetType() == _entityType && entry.State == _state) == true;
+            if (!matches || Interlocked.Exchange(ref _armed, 0) == 0) return result;
+
+            _entered.TrySetResult();
+            await _release.Task.WaitAsync(cancellationToken);
+            return result;
+        }
+
+        private static TaskCompletionSource NewSignal()
+            => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class ForcedConcurrencyInterceptor : SaveChangesInterceptor
+    {
+        private int _failuresRemaining;
+
+        public void Arm(int failures) => Volatile.Write(ref _failuresRemaining, failures);
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Decrement(ref _failuresRemaining) >= 0
+                && eventData.Context?.ChangeTracker.Entries<MuleTaskOccurrence>()
+                    .Any(entry => entry.State == EntityState.Modified) == true)
+                throw new DbUpdateConcurrencyException("Forced concurrency conflict.");
+            return ValueTask.FromResult(result);
+        }
     }
 }

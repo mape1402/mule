@@ -25,7 +25,9 @@ internal sealed class MuleTaskScheduler : IMuleTaskScheduler
         _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
         _signal = signal ?? throw new ArgumentNullException(nameof(signal));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-        _observers = observers?.ToArray() ?? Array.Empty<IMuleSchedulingObserver>();
+        _observers = observers is null
+            ? Array.Empty<IMuleSchedulingObserver>()
+            : observers.ToArray();
     }
 
     public ValueTask<MuleTaskReceipt> EnqueueAsync<TTask>(

@@ -39,6 +39,42 @@ public sealed class MuleCronScheduleTests
         Assert.Null(MuleCronSchedule.GetNext(MuleTaskName.From("reports.jittered"), options, start.AddSeconds(45)));
     }
 
+    [Fact]
+    public void EndBoundaryClampsJitterAndCronCanHaveNoFutureOccurrence()
+    {
+        var start = new DateTimeOffset(2026, 11, 27, 12, 0, 0, TimeSpan.Zero);
+        var end = start.AddSeconds(10).AddTicks(1);
+        var bounded = new MuleTaskScheduleOptions
+        {
+            Cron = "*/10 * * * * *",
+            CronFormat = MuleCronFormat.IncludeSeconds,
+            EndsOnUtc = end,
+            MaxJitter = TimeSpan.FromHours(1)
+        };
+        var unbounded = new MuleTaskScheduleOptions
+        {
+            Cron = "*/10 * * * * *",
+            CronFormat = MuleCronFormat.IncludeSeconds,
+            MaxJitter = TimeSpan.FromSeconds(1)
+        };
+
+        Assert.Equal(end, MuleCronSchedule.GetNext(MuleTaskName.From("reports.clamped"), bounded, start));
+        Assert.True(MuleCronSchedule.GetNext(MuleTaskName.From("reports.unbounded"), unbounded, start) > start);
+        Assert.Null(MuleCronSchedule.GetNext(
+            MuleTaskName.From("reports.exhausted-calendar"),
+            new MuleTaskScheduleOptions { Cron = "0 0 29 2 *" },
+            new DateTimeOffset(9999, 12, 30, 0, 0, 0, TimeSpan.Zero)));
+
+        var generousEnd = new MuleTaskScheduleOptions
+        {
+            Cron = "*/10 * * * * *",
+            CronFormat = MuleCronFormat.IncludeSeconds,
+            EndsOnUtc = start.AddMinutes(1)
+        };
+        Assert.Equal(start.AddSeconds(10), MuleCronSchedule.GetNext(
+            MuleTaskName.From("reports.with-generous-end"), generousEnd, start));
+    }
+
     [Theory]
     [MemberData(nameof(InvalidOptions))]
     public void InvalidOptionsAreRejected(MuleTaskScheduleOptions options, Type exceptionType)

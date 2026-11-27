@@ -116,7 +116,8 @@ public sealed class MuleSchedulingManualTimeProvider : TimeProvider
             DateTimeOffset now,
             ICollection<(TimerCallback Callback, object State)> callbacks)
         {
-            if (_disposed || _dueOnUtc == null || _dueOnUtc > now) return;
+            if (_dueOnUtc is not { } dueOnUtc) return;
+            if (dueOnUtc > now) return;
             callbacks.Add((_callback, _state));
             _dueOnUtc = _period == Timeout.InfiniteTimeSpan
                 ? null

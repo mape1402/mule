@@ -1,5 +1,6 @@
 namespace Mule.Scheduling.Tests;
 
+using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Mule.Configuration;
 using Mule.Scheduling;
@@ -94,12 +95,53 @@ public sealed class SchedulingRegistrationTests
         builder.AddTask<CleanupTask>();
 
         Assert.Throws<InvalidOperationException>(() => registry.Add(new ConflictingDescriptor()));
+        Assert.Throws<InvalidOperationException>(() => registry.Add(new TypeConflictingDescriptor()));
+        Assert.Single(registry.Tasks);
         registry.AddSchedule(new(MuleTaskName.From("unique"), registry.Get(CleanupTask.Key), null, (_, _) => { }));
         Assert.Throws<InvalidOperationException>(() => registry.AddSchedule(new(
             MuleTaskName.From("unique"), registry.Get(CleanupTask.Key), null, (_, _) => { })));
         Assert.Throws<InvalidOperationException>(() => registry.Get(typeof(string)));
         Assert.Throws<InvalidOperationException>(() => registry.Get(MuleTaskKey.From("missing.v1")));
     }
+
+    [Fact]
+    public void RequestDefaultScheduleOverloadCapturesRequestAndValidatesArguments()
+    {
+        var services = new ServiceCollection();
+        var registry = new MuleTaskRegistry();
+        var builder = new MuleSchedulingBuilder(services, registry);
+        var request = new StatementRequest(ExternalScheduleOptions.DefaultTenantId);
+
+        builder.AddTask<StatementTask, StatementRequest>(
+            MuleTaskName.From("statement.direct"), request, options => options.Cron = "0 5 * * *");
+
+        var registration = Assert.Single(registry.DefaultSchedules);
+        Assert.Same(request, registration.RequestFactory(services.BuildServiceProvider()));
+        var options = new MuleTaskScheduleOptions();
+        registration.Configure(null, options);
+        Assert.Equal("0 5 * * *", options.Cron);
+        Assert.Throws<ArgumentNullException>(() => builder.AddTask<StatementTask, StatementRequest>(
+            MuleTaskName.From("statement.null"), null, _ => { }));
+        Assert.Throws<ArgumentNullException>(() => builder.AddTask<StatementTask, StatementRequest>(
+            MuleTaskName.From("statement.configure"), request, (Action<MuleTaskScheduleOptions>)null));
+    }
+
+    [Fact]
+    public void DiscoveryRejectsAmbiguousAndAttributedRequestTasks()
+    {
+        var builder = new MuleSchedulingBuilder(new ServiceCollection(), new MuleTaskRegistry());
+
+        var ambiguous = Assert.Throws<TargetInvocationException>(() => InvokeDiscovery(builder, typeof(AmbiguousTask)));
+        var attributed = Assert.Throws<TargetInvocationException>(() => InvokeDiscovery(builder, typeof(AttributedRequestTask)));
+
+        Assert.IsType<InvalidOperationException>(ambiguous.InnerException);
+        Assert.IsType<InvalidOperationException>(attributed.InnerException);
+    }
+
+    private static void InvokeDiscovery(MuleSchedulingBuilder builder, Type taskType)
+        => typeof(MuleSchedulingBuilder)
+            .GetMethod("AddDiscoveredTask", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(builder, [taskType]);
 
     [MuleSchedule("0 4 * * *", TimeZone = "America/Mexico_City")]
     private sealed class AttributedCleanupTask : IMuleTask
@@ -132,7 +174,28 @@ public sealed class SchedulingRegistrationTests
         }
     }
 
+    private abstract class AmbiguousTask : IMuleTask, IMuleTask<StatementRequest>
+    {
+        public static MuleTaskKey Key => MuleTaskKey.From("tests.ambiguous.v1");
+        public abstract ValueTask ExecuteAsync(MuleTaskContext context, CancellationToken cancellationToken);
+        public abstract ValueTask ExecuteAsync(MuleTaskContext<StatementRequest> context, CancellationToken cancellationToken);
+    }
+
+    [MuleSchedule("0 1 * * *")]
+    private abstract class AttributedRequestTask : IMuleTask<StatementRequest>
+    {
+        public static MuleTaskKey Key => MuleTaskKey.From("tests.attributed-request.v1");
+        public abstract ValueTask ExecuteAsync(MuleTaskContext<StatementRequest> context, CancellationToken cancellationToken);
+    }
+
     private sealed class ConflictingDescriptor() : MuleTaskDescriptor(CleanupTask.Key, typeof(string), null)
+    {
+        public override ValueTask ExecuteAsync(MuleTaskInvocation invocation, IServiceProvider services, CancellationToken cancellationToken)
+            => ValueTask.CompletedTask;
+    }
+
+    private sealed class TypeConflictingDescriptor()
+        : MuleTaskDescriptor(MuleTaskKey.From("tests.cleanup.other.v1"), typeof(CleanupTask), null)
     {
         public override ValueTask ExecuteAsync(MuleTaskInvocation invocation, IServiceProvider services, CancellationToken cancellationToken)
             => ValueTask.CompletedTask;

@@ -129,11 +129,7 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
         {
             _dbContext.ChangeTracker.Clear();
             var schedule = await Schedules.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
-            if (schedule == null
-                || schedule.Status != MuleScheduleStatus.Active
-                || schedule.NextOccurrenceOnUtc > now
-                || schedule.ClaimToken != null && schedule.ClaimExpiresOnUtc > now)
-                continue;
+            if (!CanClaimSchedule(schedule, now)) continue;
             schedule.ClaimOwner = owner;
             schedule.ClaimToken = Ulid.NewUlid();
             schedule.ClaimExpiresOnUtc = now.Add(lockTimeout);
@@ -175,7 +171,7 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
     {
         _dbContext.ChangeTracker.Clear();
         var schedule = await Schedules.SingleOrDefaultAsync(x => x.Id == scheduleId, cancellationToken);
-        if (schedule?.ClaimToken != claimToken) return false;
+        if (schedule == null || !HasClaim(schedule.ClaimToken, claimToken)) return false;
         schedule.NextOccurrenceOnUtc = nextOccurrenceOnUtc;
         schedule.Occurrences += generatedOccurrences;
         schedule.Status = status;
@@ -218,11 +214,7 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
         {
             _dbContext.ChangeTracker.Clear();
             var occurrence = await Occurrences.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
-            if (occurrence == null
-                || occurrence.NotBeforeUtc > now
-                || occurrence.Status != MuleTaskOccurrenceStatus.Pending
-                    && (occurrence.Status != MuleTaskOccurrenceStatus.Claimed || occurrence.ClaimExpiresOnUtc > now))
-                continue;
+            if (!CanClaimOccurrence(occurrence, now)) continue;
             occurrence.Status = MuleTaskOccurrenceStatus.Claimed;
             occurrence.ClaimOwner = owner;
             occurrence.ClaimToken = Ulid.NewUlid();
@@ -353,7 +345,8 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
         {
             _dbContext.ChangeTracker.Clear();
             var occurrence = await Occurrences.SingleOrDefaultAsync(x => x.Id == occurrenceId, cancellationToken);
-            if (occurrence == null || claimToken != null && occurrence.ClaimToken != claimToken) return false;
+            if (occurrence == null) return false;
+            if (claimToken is { } expected && !HasClaim(occurrence.ClaimToken, expected)) return false;
             update(occurrence);
             occurrence.UpdatedOnUtc = now;
             occurrence.ConcurrencyToken = Ulid.NewUlid();
@@ -362,6 +355,27 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
         }
         return false;
     }
+
+    internal static bool CanClaimSchedule(MuleSchedule schedule, DateTimeOffset now)
+    {
+        if (schedule == null) return false;
+        if (schedule.Status != MuleScheduleStatus.Active) return false;
+        if (schedule.NextOccurrenceOnUtc is not { } next || next > now) return false;
+        if (schedule.ClaimToken == null) return true;
+        return schedule.ClaimExpiresOnUtc <= now;
+    }
+
+    internal static bool CanClaimOccurrence(MuleTaskOccurrence occurrence, DateTimeOffset now)
+    {
+        if (occurrence == null) return false;
+        if (occurrence.NotBeforeUtc > now) return false;
+        if (occurrence.Status == MuleTaskOccurrenceStatus.Pending) return true;
+        if (occurrence.Status != MuleTaskOccurrenceStatus.Claimed) return false;
+        return occurrence.ClaimExpiresOnUtc <= now;
+    }
+
+    internal static bool HasClaim(Ulid? actual, Ulid expected)
+        => actual.HasValue && actual.Value == expected;
 
     private async Task<bool> TrySaveAsync(CancellationToken cancellationToken)
     {

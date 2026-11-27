@@ -49,8 +49,9 @@ internal sealed class MuleSchedulingHostedService : BackgroundService
                     continue;
                 }
 
-                var next = await _coordinator.GetNextDueOnUtcAsync(stoppingToken);
-                if (next == null || _nextCleanupOnUtc < next) next = _nextCleanupOnUtc;
+                var next = GetWakeUpOnUtc(
+                    await _coordinator.GetNextDueOnUtcAsync(stoppingToken),
+                    _nextCleanupOnUtc);
                 await _signal.WaitAsync(next, _timeProvider, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -63,6 +64,12 @@ internal sealed class MuleSchedulingHostedService : BackgroundService
                 await Task.Delay(GetRetryDelay(), _timeProvider, stoppingToken);
             }
         }
+    }
+
+    internal static DateTimeOffset GetWakeUpOnUtc(DateTimeOffset? nextWorkOnUtc, DateTimeOffset nextCleanupOnUtc)
+    {
+        if (nextWorkOnUtc is not { } workOnUtc) return nextCleanupOnUtc;
+        return nextCleanupOnUtc < workOnUtc ? nextCleanupOnUtc : workOnUtc;
     }
 
     private async Task DrainAsync(CancellationToken cancellationToken)
