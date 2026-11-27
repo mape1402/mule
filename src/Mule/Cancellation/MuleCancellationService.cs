@@ -3,6 +3,7 @@ namespace Mule.Cancellation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Mule.Lifecycle;
+using Mule.Dispatching;
 
 internal sealed class MuleCancellationService : IMuleCancellationService
 {
@@ -10,17 +11,20 @@ internal sealed class MuleCancellationService : IMuleCancellationService
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<MuleCancellationService> _logger;
     private readonly IMuleLifecycleObserver _lifecycle;
+    private readonly MuleSchedulerSignal _schedulerSignal;
 
     public MuleCancellationService(
         IServiceProvider services,
         TimeProvider timeProvider,
         ILogger<MuleCancellationService> logger,
-        IMuleLifecycleObserver lifecycle = null)
+        IMuleLifecycleObserver lifecycle = null,
+        MuleSchedulerSignal schedulerSignal = null)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _lifecycle = lifecycle ?? new NullMuleLifecycleObserver();
+        _schedulerSignal = schedulerSignal;
     }
 
     public async ValueTask<MuleCancellationResult> CancelAsync(
@@ -38,6 +42,7 @@ internal sealed class MuleCancellationService : IMuleCancellationService
         LogResult(result);
         if (result.Outcome == MuleCancellationOutcome.Cancelled)
         {
+            _schedulerSignal?.SignalCleanup();
             await _lifecycle.OnEventAsync(new MuleLifecycleEvent
             {
                 Kind = MuleLifecycleEventKind.ActionCancelled,

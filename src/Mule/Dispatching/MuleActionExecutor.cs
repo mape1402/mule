@@ -254,7 +254,11 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
             }
 
             if (applied && nextAttemptOnUtc == null)
+            {
                 _metrics.RecordFailed(action.Lane, action.Key);
+                if (MuleCleanupPolicyResolver.GetMode(_settings) == MuleCleanupMode.Scheduled && _settings.Cleanup.IsConfigured)
+                    _schedulerSignal.SignalCleanup();
+            }
             _logger.LogError(
                 ex,
                 "Mule action {MuleActionId} with claim {MuleClaimToken} failed in lane {MuleLane}.",
@@ -363,8 +367,13 @@ internal sealed class MuleActionExecutor : IMuleActionExecutor
         if (_settings.RecoveryMode == MuleRecoveryMode.Scheduled && deferredUntilUtc != null)
             _schedulerSignal.SignalRecoveryAt(deferredUntilUtc.Value);
 
-        if (_settings.CleanupMode == MuleCleanupMode.Scheduled && completedOnUtc != null)
-            _schedulerSignal.SignalCleanupAt(completedOnUtc.Value.Add(GetCompletedRetention()));
+        if (MuleCleanupPolicyResolver.GetMode(_settings) == MuleCleanupMode.Scheduled && completedOnUtc != null)
+        {
+            if (_settings.Cleanup.IsConfigured)
+                _schedulerSignal.SignalCleanup();
+            else
+                _schedulerSignal.SignalCleanupAt(completedOnUtc.Value.Add(GetCompletedRetention()));
+        }
 
         if (completedOnUtc != null)
             await NotifyAsync(MuleLifecycleEventKind.ActionCompleted, action, completedOnUtc.Value, null, cancellationToken);

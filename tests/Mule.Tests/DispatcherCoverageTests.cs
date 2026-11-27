@@ -111,6 +111,41 @@ public sealed class DispatcherCoverageTests
     }
 
     [Fact]
+    public async Task Advanced_Cleanup_Should_Resolve_Policies_And_Drain_Bounded_Batches()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var settings = new MuleSettings();
+        settings.Cleanup.IsConfigured = true;
+        var cleanupBuilder = new Mule.Configuration.MuleCleanupBuilder(settings.Cleanup);
+        cleanupBuilder
+            .Scheduled()
+            .Retain(DurableActionStatus.Completed, TimeSpan.FromDays(1))
+            .Retain(DurableActionStatus.Failed, TimeSpan.FromDays(2))
+            .WithBatchSize(1)
+            .WithMaxBatchesPerCycle(2);
+        var storage = new ScriptedStorage
+        {
+            CleanupPartitions =
+            [
+                new MuleCleanupPartition("lane-a", DurableActionStatus.Completed, now.AddDays(-3)),
+                new MuleCleanupPartition("lane-b", DurableActionStatus.Failed, now.AddDays(-4))
+            ],
+            AdvancedCleanHandler = request => request.Status == DurableActionStatus.Completed &&
+                request.BatchSize == 1 && request.OlderThanUtc < now
+                    ? (request.Lane == "lane-a" ? 1 : 0)
+                    : 0
+        };
+        var dispatcher = new DispatcherFixture(settings, storage).Create();
+
+        await InvokeAsync(dispatcher, "CleanConfiguredAsync", true, CancellationToken.None);
+        var next = await InvokeAsync<DateTimeOffset?>(dispatcher, "GetNextConfiguredCleanupOnUtcAsync", CancellationToken.None);
+
+        Assert.Equal(2, storage.AdvancedCleanRequests.Count(x => x.Status == DurableActionStatus.Completed));
+        Assert.Single(storage.AdvancedCleanRequests.Where(x => x.Status == DurableActionStatus.Failed));
+        Assert.NotNull(next);
+    }
+
+    [Fact]
     public async Task Keyed_Dispatch_Should_Release_Contended_And_Unclaimed_Keys()
     {
         var now = DateTimeOffset.UtcNow;
@@ -661,7 +696,7 @@ public sealed class DispatcherCoverageTests
         }
     }
 
-    private sealed class ScriptedStorage : IMuleStorage, IMuleExecutionStorage
+    private sealed class ScriptedStorage : IMuleStorage, IMuleExecutionStorage, IMuleCleanupStorage
     {
         public Queue<IReadOnlyCollection<DurableAction>> Claims { get; } = new();
         public ConcurrentQueue<string> ClaimedLanes { get; } = new();
@@ -678,6 +713,9 @@ public sealed class DispatcherCoverageTests
         public Func<int, CancellationToken, Task<int>> CleanHandler { get; set; }
         public Func<CancellationToken, Task<DateTimeOffset?>> NextPendingHandler { get; set; }
         public Func<CancellationToken, Task<DateTimeOffset?>> OldestCompletedHandler { get; set; }
+        public IReadOnlyCollection<MuleCleanupPartition> CleanupPartitions { get; set; } = [];
+        public ConcurrentQueue<MuleCleanupRequest> AdvancedCleanRequests { get; } = new();
+        public Func<MuleCleanupRequest, int> AdvancedCleanHandler { get; set; }
         private int _cleanCalls;
 
         public Task AddAsync(DurableAction action, CancellationToken cancellationToken = default) => Task.CompletedTask;
@@ -703,6 +741,13 @@ public sealed class DispatcherCoverageTests
         public Task<DateTimeOffset?> GetOldestCompletedOnUtcAsync(CancellationToken cancellationToken = default)
             => OldestCompletedHandler?.Invoke(cancellationToken) ?? Task.FromResult(OldestCompleted);
         public Task SaveChangesAsync(CancellationToken cancellationToken = default) { Saved = true; return Task.CompletedTask; }
+        public Task<IReadOnlyCollection<MuleCleanupPartition>> ReadCleanupPartitionsAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(CleanupPartitions);
+        public Task<int> CleanAsync(MuleCleanupRequest request, CancellationToken cancellationToken = default)
+        {
+            AdvancedCleanRequests.Enqueue(request);
+            return Task.FromResult(AdvancedCleanHandler?.Invoke(request) ?? 0);
+        }
         public Task<IReadOnlyCollection<DurableAction>> ReadPendingCandidatesAsync(string lane, int offset, int batchSize, TimeSpan lockTimeout, DateTimeOffset now, CancellationToken cancellationToken = default)
             => Task.FromResult(Candidates);
         public Task<DurableAction> FindActionAsync(Ulid id, CancellationToken cancellationToken = default)
