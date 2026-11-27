@@ -83,7 +83,12 @@ public sealed class ControlPlaneStoreEdgeTests
             correlationId: "correlation-77",
             actionKey: ActionKey.From("payments.capture"),
             lane: "priority",
-            metadata: new Dictionary<string, string> { ["traceparent"] = traceParent }));
+            metadata: new Dictionary<string, string>
+            {
+                ["traceparent"] = traceParent,
+                [MuleMetadata.Tenant] = "tenant:north",
+                [MuleMetadata.Resource] = "resource:invoice-api"
+            }));
 
         await using var scope = provider.CreateAsyncScope();
         var queries = scope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>();
@@ -98,6 +103,10 @@ public sealed class ControlPlaneStoreEdgeTests
             new ControlPlaneActionQuery(Search: "billing-1"),
             new ControlPlaneActionQuery(Search: traceContext.TraceId.ToHexString()),
             new ControlPlaneActionQuery(Search: "correlation-77"),
+            new ControlPlaneActionQuery(Search: "tenant:north"),
+            new ControlPlaneActionQuery(Search: "resource:invoice-api"),
+            new ControlPlaneActionQuery { Tenant = TenantKey.From("tenant:north") },
+            new ControlPlaneActionQuery { Resource = ResourceKey.From("resource:invoice-api") },
             new ControlPlaneActionQuery(Search: actionId.ToString()),
             new ControlPlaneActionQuery(Page: -10, PageSize: 500, Descending: false)
         })
@@ -108,8 +117,11 @@ public sealed class ControlPlaneStoreEdgeTests
         var normalized = await queries.GetActionsAsync(new ControlPlaneActionQuery(Page: 0, PageSize: 0));
         Assert.Equal(1, normalized.Page);
         Assert.Equal(1, normalized.PageSize);
-        Assert.Equal(traceContext.TraceId.ToHexString(), Assert.Single(normalized.Items).TraceId);
-        Assert.Equal(identity.InstanceId, Assert.Single(normalized.Items).InstanceId);
+        var item = Assert.Single(normalized.Items);
+        Assert.Equal(traceContext.TraceId.ToHexString(), item.TraceId);
+        Assert.Equal(identity.InstanceId, item.InstanceId);
+        Assert.Equal(TenantKey.From("tenant:north"), item.Tenant);
+        Assert.Equal(ResourceKey.From("resource:invoice-api"), item.Resource);
         Assert.Null(await queries.GetActionAsync(Ulid.NewUlid()));
         await Assert.ThrowsAsync<ArgumentNullException>(() => queries.GetActionsAsync(null).AsTask());
     }

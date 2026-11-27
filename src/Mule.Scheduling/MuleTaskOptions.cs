@@ -10,6 +10,10 @@ public sealed class MuleTaskEnqueueOptions
 
     public int RequestVersion { get; set; } = 1;
 
+    public TenantKey? Tenant { get; set; }
+
+    public ResourceKey? Resource { get; set; }
+
     public IDictionary<string, string> Metadata { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
 }
 
@@ -42,4 +46,8 @@ public sealed class MuleTaskScheduleOptions
     public int? MaxOccurrences { get; set; }
 
     public int RequestVersion { get; set; } = 1;
+
+    public TenantKey? Tenant { get; set; }
+
+    public ResourceKey? Resource { get; set; }
 }

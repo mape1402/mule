@@ -175,6 +175,8 @@ internal sealed class MuleSchedulingCoordinator
                 ScheduledOnUtc = scheduledOnUtc,
                 NotBeforeUtc = scheduledOnUtc,
                 Lane = schedule.Lane,
+                Tenant = schedule.Tenant,
+                Resource = schedule.Resource,
                 Overlap = schedule.Overlap,
                 CreatedOnUtc = now,
                 UpdatedOnUtc = now,
@@ -253,6 +255,8 @@ internal sealed class MuleSchedulingCoordinator
         CronFormat = schedule.CronFormat,
         TimeZone = schedule.TimeZone,
         Lane = schedule.Lane,
+        Tenant = schedule.Tenant,
+        Resource = schedule.Resource,
         Misfire = schedule.Misfire,
         Overlap = schedule.Overlap,
         MaxCatchUpOccurrences = schedule.MaxCatchUpOccurrences,
@@ -276,6 +280,8 @@ internal sealed class MuleSchedulingCoordinator
             options =>
             {
                 options.Lane = occurrence.Lane;
+                options.Tenant = occurrence.Tenant;
+                options.Resource = occurrence.Resource;
                 options.CorrelationId = occurrence.CorrelationId;
                 options.DeduplicationKey = occurrence.Id.ToString();
                 if (string.IsNullOrWhiteSpace(occurrence.Metadata)) return;

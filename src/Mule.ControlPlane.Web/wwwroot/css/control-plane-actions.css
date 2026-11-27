@@ -93,6 +93,75 @@ body:has(.mule-actions-reference) {
     color: var(--mule-muted);
 }
 
+.mule-scope-filter {
+    position: relative;
+    flex: 0 0 auto;
+}
+
+.mule-scope-filter summary {
+    display: flex;
+    height: 30px;
+    align-items: center;
+    gap: 5px;
+    padding: 0 9px;
+    border: 1px solid var(--mule-border);
+    border-radius: 7px;
+    color: var(--mule-muted);
+    cursor: pointer;
+    font-size: 9px;
+    font-weight: 700;
+    list-style: none;
+}
+
+.mule-scope-filter summary::-webkit-details-marker {
+    display: none;
+}
+
+.mule-scope-filter[open] summary,
+.mule-scope-filter summary:hover {
+    border-color: color-mix(in srgb, var(--mule-primary) 45%, var(--mule-border));
+    color: var(--mule-primary);
+}
+
+.mule-scope-filter > div {
+    position: absolute;
+    z-index: 8;
+    top: calc(100% + 6px);
+    left: 0;
+    display: grid;
+    width: 230px;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--mule-border);
+    border-radius: 8px;
+    background: var(--mule-surface);
+    box-shadow: 0 10px 24px color-mix(in srgb, var(--z-shadow, #000) 18%, transparent);
+}
+
+.mule-scope-filter label {
+    display: grid;
+    gap: 4px;
+    color: var(--mule-muted);
+    font-size: 9px;
+    font-weight: 700;
+}
+
+.mule-scope-filter input {
+    width: 100%;
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--mule-border);
+    border-radius: 6px;
+    outline: 0;
+    background: var(--mule-subtle);
+    color: var(--mule-text);
+    font-size: 10px;
+}
+
+.mule-scope-filter input:focus {
+    border-color: var(--mule-primary);
+}
+
 .mule-status-tabs {
     display: flex;
     min-width: 0;

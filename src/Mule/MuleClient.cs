@@ -2,6 +2,7 @@ namespace Mule;
 
 using System.Text.Json;
 using Mule.Dispatching;
+using Mule.Enqueue;
 using Mule.Lifecycle;
 
 internal sealed class MuleClient : IMuleClient
@@ -11,19 +12,22 @@ internal sealed class MuleClient : IMuleClient
     private readonly IMulePayloadPipeline _payloadPipeline;
     private readonly IMuleCommitNotifier _commitNotifier;
     private readonly IMuleLifecycleObserver _lifecycle;
+    private readonly IReadOnlyCollection<IMuleEnqueueFilter> _enqueueFilters;
 
     public MuleClient(
         IMuleStorage storage,
         IMuleSerializer serializer,
         IMuleCommitNotifier commitNotifier,
         IMuleLifecycleObserver lifecycle = null,
-        IMulePayloadPipeline payloadPipeline = null)
+        IMulePayloadPipeline payloadPipeline = null,
+        IEnumerable<IMuleEnqueueFilter> enqueueFilters = null)
     {
         _storage = storage ?? throw new ArgumentNullException(nameof(storage));
         _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
         _payloadPipeline = payloadPipeline ?? new DefaultMulePayloadPipeline(_serializer);
         _commitNotifier = commitNotifier ?? throw new ArgumentNullException(nameof(commitNotifier));
         _lifecycle = lifecycle ?? new NullMuleLifecycleObserver();
+        _enqueueFilters = enqueueFilters?.ToArray() ?? Array.Empty<IMuleEnqueueFilter>();
     }
 
     public ValueTask<Ulid> EnqueueAsync<TPayload>(
@@ -102,6 +106,9 @@ internal sealed class MuleClient : IMuleClient
 
         var options = new EnqueueOptions();
         intent.Configure?.Invoke(options);
+        var filterContext = new MuleEnqueueFilterContext(intent.Key, intent.Payload, options);
+        foreach (var filter in _enqueueFilters)
+            await filter.ApplyAsync(filterContext, cancellationToken);
         var metadata = new Dictionary<string, string>(
             MuleTraceContext.Capture(options.Metadata, options.TraceContext),
             StringComparer.OrdinalIgnoreCase);

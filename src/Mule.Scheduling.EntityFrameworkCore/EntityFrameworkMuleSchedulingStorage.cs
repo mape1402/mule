@@ -410,6 +410,8 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
         target.CronFormat = source.CronFormat;
         target.TimeZone = source.TimeZone;
         target.Lane = source.Lane;
+        target.Tenant = source.Tenant;
+        target.Resource = source.Resource;
         target.Misfire = source.Misfire;
         target.Overlap = source.Overlap;
         target.MaxCatchUpOccurrences = source.MaxCatchUpOccurrences;
@@ -428,7 +430,8 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
     {
         Id = source.Id, ConcurrencyToken = source.ConcurrencyToken, Name = source.Name, TaskKey = source.TaskKey,
         Request = source.Request, RequestVersion = source.RequestVersion, Cron = source.Cron, CronFormat = source.CronFormat,
-        TimeZone = source.TimeZone, Lane = source.Lane, Misfire = source.Misfire, Overlap = source.Overlap,
+        TimeZone = source.TimeZone, Lane = source.Lane, Tenant = source.Tenant, Resource = source.Resource,
+        Misfire = source.Misfire, Overlap = source.Overlap,
         MaxCatchUpOccurrences = source.MaxCatchUpOccurrences, MaxMisfireLookback = source.MaxMisfireLookback,
         MaxJitter = source.MaxJitter, StartsOnUtc = source.StartsOnUtc, EndsOnUtc = source.EndsOnUtc,
         MaxOccurrences = source.MaxOccurrences, Occurrences = source.Occurrences, Status = source.Status, Source = source.Source,
@@ -443,6 +446,7 @@ internal sealed class EntityFrameworkMuleSchedulingStorage<TDbContext> : IMuleSc
         ScheduleRevision = source.ScheduleRevision, Name = source.Name, TaskKey = source.TaskKey, Request = source.Request,
         RequestVersion = source.RequestVersion, Source = source.Source, Status = source.Status,
         ScheduledOnUtc = source.ScheduledOnUtc, NotBeforeUtc = source.NotBeforeUtc, Lane = source.Lane,
+        Tenant = source.Tenant, Resource = source.Resource,
         Overlap = source.Overlap, CorrelationId = source.CorrelationId, Metadata = source.Metadata, ActionId = source.ActionId,
         ClaimOwner = source.ClaimOwner, ClaimToken = source.ClaimToken, ClaimExpiresOnUtc = source.ClaimExpiresOnUtc,
         MaterializationAttempts = source.MaterializationAttempts, LastError = source.LastError,
