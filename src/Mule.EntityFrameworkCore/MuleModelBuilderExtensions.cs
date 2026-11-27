@@ -116,6 +116,7 @@ public static class MuleModelBuilderExtensions
             entity.Property(x => x.Environment).HasMaxLength(128).IsRequired();
             entity.Property(x => x.InstanceId).HasMaxLength(256).IsRequired();
             entity.Property(x => x.ApplicationVersion).HasMaxLength(128);
+            entity.Property(x => x.PayloadType).HasMaxLength(256);
             entity.Property(x => x.ActionKey).HasMaxLength(256);
             entity.Property(x => x.Lane).HasMaxLength(128);
             entity.Property(x => x.CorrelationId).HasMaxLength(128);

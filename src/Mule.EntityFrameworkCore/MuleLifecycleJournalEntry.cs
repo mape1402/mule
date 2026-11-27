@@ -11,6 +11,7 @@ public sealed class MuleLifecycleJournalEntry
     public string InstanceId { get; set; }
     public string ApplicationVersion { get; set; }
     public MuleLifecycleEventKind Kind { get; set; }
+    public string PayloadType { get; set; }
     public Ulid ActionId { get; set; }
     public string ActionKey { get; set; }
     public string Lane { get; set; }
