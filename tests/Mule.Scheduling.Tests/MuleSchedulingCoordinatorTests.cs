@@ -118,7 +118,7 @@ public sealed class MuleSchedulingCoordinatorTests
         var occurrence = await storage.AddOccurrenceAsync(CreateOccurrence("execute"));
         var actionId = Ulid.NewUlid();
         var invocation = new MuleScheduledTaskInvocation(
-            occurrence.Id, occurrence.Name, occurrence.TaskKey, null, occurrence.ScheduledOnUtc);
+            occurrence.Id, occurrence.Name.Value, occurrence.TaskKey.Value, null, occurrence.ScheduledOnUtc);
         var action = CreateDurableAction(actionId);
         var context = new MuleActionContext<MuleScheduledTaskInvocation>(action, provider, invocation);
 
@@ -126,6 +126,24 @@ public sealed class MuleSchedulingCoordinatorTests
 
         Assert.Single(sink.Executions);
         Assert.Equal(MuleTaskOccurrenceStatus.Completed, (await storage.FindOccurrenceAsync(occurrence.Id)).Status);
+    }
+
+    [Fact]
+    public void InternalInvocationRoundTripsThroughTheProductionSerializer()
+    {
+        var serializer = new JsonMuleSerializer();
+        var value = new MuleScheduledTaskInvocation(
+            Ulid.NewUlid(),
+            "billing.invoice.100",
+            "billing.invoice.v1",
+            "{\"customer\":100}",
+            Now);
+
+        var restored = (MuleScheduledTaskInvocation)serializer.Deserialize(
+            serializer.Serialize(value),
+            typeof(MuleScheduledTaskInvocation));
+
+        Assert.Equal(value, restored);
     }
 
     [Theory]
@@ -142,7 +160,7 @@ public sealed class MuleSchedulingCoordinatorTests
         var context = new MuleActionContext<MuleScheduledTaskInvocation>(
             action,
             provider,
-            new(occurrence.Id, occurrence.Name, occurrence.TaskKey, null, occurrence.ScheduledOnUtc));
+            new(occurrence.Id, occurrence.Name.Value, occurrence.TaskKey.Value, null, occurrence.ScheduledOnUtc));
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await ActivatorUtilities.CreateInstance<MuleScheduledTaskAction>(provider).ExecuteAsync(context, default));
