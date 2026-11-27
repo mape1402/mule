@@ -57,6 +57,8 @@ public sealed class EntityFrameworkSchedulingStorageTests : IAsyncLifetime
         Assert.Equal(80, occurrence!.FindProperty(nameof(MuleTaskOccurrence.CorrelationId))!.GetMaxLength());
         Assert.True(schedule.FindIndex(schedule.FindProperty(nameof(MuleSchedule.Name))!)!.IsUnique);
         Assert.True(occurrence.FindIndex(occurrence.FindProperty(nameof(MuleTaskOccurrence.Name))!)!.IsUnique);
+        Assert.Equal(128, schedule.FindProperty(nameof(MuleSchedule.Tenant))!.GetMaxLength());
+        Assert.Equal(128, occurrence.FindProperty(nameof(MuleTaskOccurrence.Resource))!.GetMaxLength());
     }
 
     [Fact]
@@ -90,7 +92,10 @@ public sealed class EntityFrameworkSchedulingStorageTests : IAsyncLifetime
 
         Assert.Equal(first.Id, second.Id);
         Assert.Equal(2, second.Revision);
-        Assert.Equal("0 2 * * *", (await storage.FindScheduleAsync(MuleTaskName.From("upsert")))!.Cron);
+        var stored = await storage.FindScheduleAsync(MuleTaskName.From("upsert"));
+        Assert.Equal("0 2 * * *", stored!.Cron);
+        Assert.Equal(TenantKey.From("tenant:north"), stored.Tenant);
+        Assert.Equal(ResourceKey.From("scheduling"), stored.Resource);
     }
 
     [Fact]
@@ -485,6 +490,8 @@ public sealed class EntityFrameworkSchedulingStorageTests : IAsyncLifetime
     {
         Name = MuleTaskName.From(name),
         TaskKey = TestTask.Key,
+        Tenant = TenantKey.From("tenant:north"),
+        Resource = ResourceKey.From("scheduling"),
         Cron = "* * * * *",
         NextOccurrenceOnUtc = Now,
         CreatedOnUtc = Now,
@@ -495,6 +502,8 @@ public sealed class EntityFrameworkSchedulingStorageTests : IAsyncLifetime
     {
         Name = MuleTaskName.From(name),
         TaskKey = TestTask.Key,
+        Tenant = TenantKey.From("tenant:north"),
+        Resource = ResourceKey.From("scheduling"),
         ScheduledOnUtc = timestamp ?? Now,
         NotBeforeUtc = timestamp ?? Now,
         CreatedOnUtc = timestamp ?? Now,

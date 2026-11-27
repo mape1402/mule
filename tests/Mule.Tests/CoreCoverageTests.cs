@@ -11,6 +11,7 @@ using Microsoft.Extensions.Options;
 using Mule.Configuration;
 using Mule.Diagnostics;
 using Mule.Dispatching;
+using Mule.Enqueue;
 using Mule.Lifecycle;
 using NSubstitute;
 
@@ -143,7 +144,8 @@ public sealed class CoreCoverageTests
         var storage = new RecordingStorage();
         var notifier = new RecordingNotifier();
         var lifecycle = Substitute.For<IMuleLifecycleObserver>();
-        var client = new MuleClient(storage, new JsonMuleSerializer(), notifier, lifecycle);
+        var filter = new RecordingEnqueueFilter();
+        var client = new MuleClient(storage, new JsonMuleSerializer(), notifier, lifecycle, enqueueFilters: [filter]);
         var traceContext = new ActivityContext(
             ActivityTraceId.CreateRandom(),
             ActivitySpanId.CreateRandom(),
@@ -168,6 +170,9 @@ public sealed class CoreCoverageTests
         ]);
 
         Assert.Equal(2, ids.Count);
+        Assert.Equal(2, filter.Contexts.Count);
+        Assert.Equal(Key, filter.Contexts[0].ActionKey);
+        Assert.Equal(new Payload("one"), filter.Contexts[0].Payload);
         Assert.True(storage.Saved);
         Assert.Equal(2, storage.Actions.Count);
         Assert.Equal(MuleSettings.DefaultLane, storage.Actions[0].Lane);
@@ -210,6 +215,19 @@ public sealed class CoreCoverageTests
         Assert.Throws<ArgumentNullException>(() => new MuleClient(null, new JsonMuleSerializer(), notifier));
         Assert.Throws<ArgumentNullException>(() => new MuleClient(storage, null, notifier));
         Assert.Throws<ArgumentNullException>(() => new MuleClient(storage, new JsonMuleSerializer(), null));
+        Assert.Throws<ArgumentNullException>(() => new MuleEnqueueFilterContext(Key, null, new EnqueueOptions()));
+        Assert.Throws<ArgumentNullException>(() => new MuleEnqueueFilterContext(Key, new Payload("value"), null));
+    }
+
+    private sealed class RecordingEnqueueFilter : IMuleEnqueueFilter
+    {
+        public List<MuleEnqueueFilterContext> Contexts { get; } = [];
+
+        public ValueTask ApplyAsync(MuleEnqueueFilterContext context, CancellationToken cancellationToken)
+        {
+            Contexts.Add(context);
+            return ValueTask.CompletedTask;
+        }
     }
 
     [Fact]

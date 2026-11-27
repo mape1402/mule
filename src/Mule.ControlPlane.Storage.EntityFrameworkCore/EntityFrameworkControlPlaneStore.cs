@@ -257,6 +257,8 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         if (query.Environment is { } environment) source = source.Where(x => x.Environment == environment.Value);
         if (query.SinceUtc is { } sinceUtc) source = source.Where(x => x.CreatedOnUtc >= sinceUtc);
         if (query.Status is { } status) source = source.Where(x => x.Status == status);
+        if (query.Tenant is { } tenant) source = source.Where(x => x.Tenant == tenant.Value);
+        if (query.Resource is { } resource) source = source.Where(x => x.Resource == resource.Value);
         if (query.OperationalStatus is { } operationalStatus)
         {
             if (operationalStatus == ControlPlaneActionStatus.Replayed)
@@ -284,6 +286,8 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
                 || (x.InstanceId != null && x.InstanceId.Contains(search))
                 || x.ActionKey.Contains(search)
                 || (x.CorrelationId != null && x.CorrelationId.Contains(search))
+                || (x.Tenant != null && x.Tenant.Contains(search))
+                || (x.Resource != null && x.Resource.Contains(search))
                 || (x.LastError != null && x.LastError.Contains(search))
                 || metadataMatches.Contains(x.ActionId)
                 || (hasActionId && (x.ActionId == actionId
@@ -552,6 +556,8 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         projection.ActionKey = envelope.ActionKey.Value ?? projection.ActionKey ?? "unknown";
         projection.Lane = envelope.Lane ?? projection.Lane ?? MuleSettings.DefaultLane;
         projection.CorrelationId = envelope.CorrelationId ?? projection.CorrelationId;
+        projection.Tenant = ReadMetadataValue(envelope.Metadata, MuleMetadata.Tenant) ?? projection.Tenant;
+        projection.Resource = ReadMetadataValue(envelope.Metadata, MuleMetadata.Resource) ?? projection.Resource;
         ApplyReplayMetadata(projection, envelope.Metadata);
         projection.UpdatedOnUtc = envelope.OccurredOnUtc;
         switch (envelope.Kind)
@@ -753,6 +759,8 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
         Lane = value.Lane,
         TraceId = traceId,
         CorrelationId = value.CorrelationId,
+        Tenant = string.IsNullOrWhiteSpace(value.Tenant) ? null : TenantKey.From(value.Tenant),
+        Resource = string.IsNullOrWhiteSpace(value.Resource) ? null : ResourceKey.From(value.Resource),
         ReplayOfActionId = value.ReplayOfActionId,
         ReplayRootActionId = value.ReplayRootActionId,
         ReplayActionId = value.ReplayActionId,

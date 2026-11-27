@@ -7,6 +7,7 @@ using Mule.ControlPlane.Server;
 using Mule.ControlPlane.Storage.EntityFrameworkCore;
 using Mule.EntityFrameworkCore;
 using Mule.Governance.ControlPlane;
+using Mule.MultiTenancy;
 using Mule.Scheduling;
 using Mule.Scheduling.ControlPlane;
 
@@ -69,6 +70,7 @@ builder.Services.AddMule(mule => mule
         SampleActions.CapturePayment,
         schema => schema.Contract("payments.capture").CurrentVersion(1)))
     .UseOpenTelemetry()
+    .UseMultiTenancy()
     .For<PaymentService, CapturePayment>(SampleActions.CapturePayment,
         (service, context, cancellationToken) => service.CaptureAsync(context, cancellationToken))
     .UseScheduling(scheduling => scheduling
@@ -80,6 +82,7 @@ builder.Services.AddMule(mule => mule
         })
         .AddTask<SettlementTask, SettlementRequest>()
         .UseEntityFrameworkCore<SampleRuntimeDbContext>())
+    .UseMultiTenantScheduling()
     .UseControlPlaneAgent(options =>
     {
         options.Identity = new ControlPlaneAgentIdentity
@@ -113,6 +116,8 @@ await using (var scope = app.Services.CreateAsyncScope())
             options.Cron = "*/15 * * * * *";
             options.CronFormat = MuleCronFormat.IncludeSeconds;
             options.Lane = "settlements";
+            options.Tenant = TenantKey.From("tenant:north");
+            options.Resource = ResourceKey.From("settlements");
             options.Overlap = MuleOverlapPolicy.Queue;
         });
 }
@@ -120,8 +125,11 @@ await using (var scope = app.Services.CreateAsyncScope())
 app.UseStaticFiles();
 app.MapMuleControlPlaneWeb();
 app.MapGet("/", () => Results.Redirect("/operations"));
-app.MapPost("/sample/enqueue", async (int? count, IMuleClient mule, CancellationToken cancellationToken) =>
+app.MapPost("/sample/enqueue", async (int? count, IMuleClient mule, IMuleTenantContextAccessor tenants, CancellationToken cancellationToken, string tenant = null) =>
 {
+    using var tenantScope = tenants.BeginScope(new MuleTenantContext(
+        TenantKey.From(string.IsNullOrWhiteSpace(tenant) ? "tenant:north" : tenant),
+        ResourceKey.From("payments")));
     var total = Math.Clamp(count ?? 25, 1, 1000);
     var intents = Enumerable.Range(1, total).Select(index => MuleIntent.For(
         SampleActions.CapturePayment,
@@ -134,8 +142,11 @@ app.MapPost("/sample/enqueue", async (int? count, IMuleClient mule, Cancellation
     var ids = await mule.EnqueueManyAsync(intents, cancellationToken);
     return Results.Accepted(value: new { Count = ids.Count, ActionIds = ids });
 });
-app.MapPost("/sample/scheduling/enqueue", async (IMuleTaskScheduler scheduler, CancellationToken cancellationToken) =>
+app.MapPost("/sample/scheduling/enqueue", async (IMuleTaskScheduler scheduler, IMuleTenantContextAccessor tenants, CancellationToken cancellationToken, string tenant = null) =>
 {
+    using var tenantScope = tenants.BeginScope(new MuleTenantContext(
+        TenantKey.From(string.IsNullOrWhiteSpace(tenant) ? "tenant:north" : tenant),
+        ResourceKey.From("settlements")));
     var receipt = await scheduler.EnqueueAsync<SettlementTask, SettlementRequest>(
         MuleTaskName.From($"payments.settlement.manual.{Ulid.NewUlid()}"),
         new SettlementRequest("USD", Random.Shared.Next(10, 150)),
@@ -147,8 +158,11 @@ app.MapPost("/sample/scheduling/enqueue", async (IMuleTaskScheduler scheduler, C
         cancellationToken);
     return Results.Accepted(value: receipt);
 });
-app.MapPost("/sample/enqueue-failure", async (IMuleClient mule, CancellationToken cancellationToken) =>
+app.MapPost("/sample/enqueue-failure", async (IMuleClient mule, IMuleTenantContextAccessor tenants, CancellationToken cancellationToken, string tenant = null) =>
 {
+    using var tenantScope = tenants.BeginScope(new MuleTenantContext(
+        TenantKey.From(string.IsNullOrWhiteSpace(tenant) ? "tenant:north" : tenant),
+        ResourceKey.From("payments")));
     var actionId = await mule.EnqueueAsync(
         SampleActions.CapturePayment,
         new CapturePayment($"failure-{Ulid.NewUlid()}", 999, Fail: true),
@@ -173,12 +187,14 @@ public static class SampleActions
     public static readonly ActionKey CapturePayment = ActionKey.From("payments.capture.v1");
 }
 
-public sealed class PaymentService
+public sealed class PaymentService(IMuleTenantContextAccessor tenants)
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> DemoFailures = new();
 
     public async ValueTask CaptureAsync(MuleActionContext<CapturePayment> context, CancellationToken cancellationToken)
     {
+        if (tenants.Current?.Tenant != context.Tenant)
+            throw new InvalidOperationException("The action tenant was not restored in the handler scope.");
         await Task.Delay(Random.Shared.Next(150, 650), cancellationToken);
         var shouldFail = context.Payload.Fail
             ? DemoFailures.TryAdd(context.Payload.OrderId, 0)

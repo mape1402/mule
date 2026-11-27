@@ -409,6 +409,28 @@ public sealed partial class ControlPlaneWebTests
     }
 
     [Fact]
+    public async Task ActionList_Should_Filter_And_Project_Tenant_Dimensions()
+    {
+        await using var application = await CreateApplicationAsync();
+        var actionId = Ulid.NewUlid();
+        await IngestActionAsync(application, actionId);
+        var client = application.GetTestClient();
+
+        var response = await client.GetAsync(
+            "/operations/actions?handler=List&tenant=tenant:north&resource=payments.api");
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var item = result.GetProperty("items")[0];
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("tenant:north", item.GetProperty("tenant").GetString());
+        Assert.Equal("payments.api", item.GetProperty("resource").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(
+            "/operations/actions?handler=List&tenant=invalid%20tenant")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(
+            "/operations/actions?handler=List&resource=invalid%20resource")).StatusCode);
+    }
+
+    [Fact]
     public async Task ReplayedActionsUseOperationalStatusWithoutLosingDurableFailure()
     {
         await using var application = await CreateApplicationAsync();
@@ -681,7 +703,9 @@ public sealed partial class ControlPlaneWebTests
             CorrelationId = "invoice-42",
             Metadata = new Dictionary<string, string>
             {
-                ["traceparent"] = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+                ["traceparent"] = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+                [MuleMetadata.Tenant] = "tenant:north",
+                [MuleMetadata.Resource] = "payments.api"
             }
         };
         await using var scope = application.Services.CreateAsyncScope();

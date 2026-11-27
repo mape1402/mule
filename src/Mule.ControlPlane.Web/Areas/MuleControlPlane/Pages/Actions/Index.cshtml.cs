@@ -41,12 +41,25 @@ public sealed class IndexModel : PageModel
         string status = null,
         string lane = null,
         string actionKey = null,
+        string tenant = null,
+        string resource = null,
         int days = ControlPlaneTimeRange.DefaultDays,
         int? hours = null,
         CancellationToken cancellationToken = default)
     {
         ControlPlaneActionStatus? parsed = null;
         if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<ControlPlaneActionStatus>(status, true, out var value)) parsed = value;
+        TenantKey? tenantKey;
+        ResourceKey? resourceKey;
+        try
+        {
+            tenantKey = string.IsNullOrWhiteSpace(tenant) ? null : TenantKey.From(tenant);
+            resourceKey = string.IsNullOrWhiteSpace(resource) ? null : ResourceKey.From(resource);
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(exception.Message);
+        }
         var result = await _queries.GetActionsAsync(new ControlPlaneActionQuery(
             Page: page,
             PageSize: pageSize,
@@ -55,7 +68,9 @@ public sealed class IndexModel : PageModel
             ActionKey: actionKey,
             OperationalStatus: parsed)
         {
-            SinceUtc = ControlPlaneTimeRange.GetSinceUtc(days, hours, _timeProvider)
+            SinceUtc = ControlPlaneTimeRange.GetSinceUtc(days, hours, _timeProvider),
+            Tenant = tenantKey,
+            Resource = resourceKey
         }, cancellationToken);
         return new JsonResult(new
         {
@@ -162,6 +177,8 @@ public sealed class IndexModel : PageModel
         item.Lane,
         item.TraceId,
         item.CorrelationId,
+        Tenant = item.Tenant?.Value,
+        Resource = item.Resource?.Value,
         ReplayOfActionId = item.ReplayOfActionId?.ToString(),
         ReplayRootActionId = item.ReplayRootActionId?.ToString(),
         ReplayActionId = item.ReplayActionId?.ToString(),

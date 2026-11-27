@@ -11,6 +11,7 @@ internal sealed class MuleTaskScheduler : IMuleTaskScheduler
     private readonly MuleSchedulingSignal _signal;
     private readonly TimeProvider _timeProvider;
     private readonly IReadOnlyCollection<IMuleSchedulingObserver> _observers;
+    private readonly IReadOnlyCollection<IMuleTaskOptionsFilter> _optionsFilters;
 
     public MuleTaskScheduler(
         IMuleSchedulingStorage storage,
@@ -18,7 +19,8 @@ internal sealed class MuleTaskScheduler : IMuleTaskScheduler
         IMuleSerializer serializer,
         MuleSchedulingSignal signal,
         TimeProvider timeProvider,
-        IEnumerable<IMuleSchedulingObserver> observers = null)
+        IEnumerable<IMuleSchedulingObserver> observers = null,
+        IEnumerable<IMuleTaskOptionsFilter> optionsFilters = null)
     {
         _storage = storage ?? throw new ArgumentNullException(nameof(storage));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
@@ -28,6 +30,7 @@ internal sealed class MuleTaskScheduler : IMuleTaskScheduler
         _observers = observers is null
             ? Array.Empty<IMuleSchedulingObserver>()
             : observers.ToArray();
+        _optionsFilters = optionsFilters?.ToArray() ?? Array.Empty<IMuleTaskOptionsFilter>();
     }
 
     public ValueTask<MuleTaskReceipt> EnqueueAsync<TTask>(
@@ -110,6 +113,9 @@ internal sealed class MuleTaskScheduler : IMuleTaskScheduler
         CancellationToken cancellationToken)
     {
         ValidateTask(taskType, taskKey);
+        ArgumentNullException.ThrowIfNull(options);
+        foreach (var filter in _optionsFilters)
+            await filter.ApplyAsync(new MuleTaskScheduleFilterContext(taskKey, name, options), cancellationToken);
         MuleCronSchedule.Validate(options);
         var now = _timeProvider.GetUtcNow();
         var existing = await _storage.FindScheduleAsync(name, cancellationToken);
@@ -130,6 +136,8 @@ internal sealed class MuleTaskScheduler : IMuleTaskScheduler
             CronFormat = options.CronFormat,
             TimeZone = options.TimeZone,
             Lane = options.Lane,
+            Tenant = options.Tenant,
+            Resource = options.Resource,
             Misfire = options.Misfire,
             Overlap = options.Overlap,
             MaxCatchUpOccurrences = options.MaxCatchUpOccurrences,
@@ -161,6 +169,9 @@ internal sealed class MuleTaskScheduler : IMuleTaskScheduler
         CancellationToken cancellationToken)
     {
         ValidateTask(taskType, taskKey);
+        ArgumentNullException.ThrowIfNull(options);
+        foreach (var filter in _optionsFilters)
+            await filter.ApplyAsync(new MuleTaskEnqueueFilterContext(taskKey, name, options), cancellationToken);
         Validate(options);
         var now = _timeProvider.GetUtcNow();
         var scheduledOnUtc = options.ExecuteOnUtc is { } executeOn && executeOn > now ? executeOn : now;
@@ -175,6 +186,8 @@ internal sealed class MuleTaskScheduler : IMuleTaskScheduler
             ScheduledOnUtc = scheduledOnUtc,
             NotBeforeUtc = scheduledOnUtc,
             Lane = options.Lane,
+            Tenant = options.Tenant,
+            Resource = options.Resource,
             CorrelationId = options.CorrelationId,
             Metadata = options.Metadata.Count == 0 ? null : JsonSerializer.Serialize(options.Metadata, MetadataJson),
             CreatedOnUtc = now,

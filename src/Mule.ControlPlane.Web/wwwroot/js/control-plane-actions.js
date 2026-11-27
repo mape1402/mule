@@ -17,6 +17,7 @@
     let compact = false;
     let searchTimer;
     let fitTimer;
+    let tenantColumnsVisible = false;
 
     function color(name, fallback) {
         return getComputedStyle(root).getPropertyValue(name).trim() || fallback;
@@ -40,6 +41,8 @@
     const columnDefs = [
         { field: 'actionKey', headerName: 'Action', pinned: 'left', minWidth: 130, flex: 1.05, cellRenderer: actionCell },
         { field: 'serviceId', headerName: 'Service / Agent', minWidth: 140, flex: 1.1, cellRenderer: serviceAgentCell },
+        { field: 'tenant', headerName: 'Tenant', minWidth: 105, flex: .8, hide: true, cellRenderer: identifierCell },
+        { field: 'resource', headerName: 'Resource', minWidth: 105, flex: .8, hide: true, cellRenderer: identifierCell },
         { field: 'traceId', headerName: 'Trace ID', minWidth: 110, flex: .9, cellRenderer: identifierCell },
         { field: 'correlationId', headerName: 'Correlation ID', minWidth: 105, flex: .85, cellRenderer: identifierCell },
         { field: 'actionId', headerName: 'Action ID', minWidth: 110, flex: .9, cellRenderer: identifierCell },
@@ -79,9 +82,19 @@
                     });
                     query.set(range.unit, String(range.value));
                     if (status) query.set('status', status);
+                    const tenant = root.querySelector('[data-tenant-filter]').value.trim();
+                    const resource = root.querySelector('[data-resource-filter]').value.trim();
+                    if (tenant) query.set('tenant', tenant);
+                    if (resource) query.set('resource', resource);
                     const response = await fetch(`${root.dataset.source}&${query}`, { headers: { Accept: 'application/json' } });
                     if (!response.ok) throw new Error('Actions unavailable');
                     const data = await response.json();
+                    const hasTenantDimensions = Boolean(tenant || resource) || data.items.some(item => item.tenant || item.resource);
+                    if (hasTenantDimensions !== tenantColumnsVisible) {
+                        tenantColumnsVisible = hasTenantDimensions;
+                        grid.setColumnsVisible(['tenant', 'resource'], hasTenantDimensions);
+                        fitColumns();
+                    }
                     root.querySelector('[data-result-count]').textContent = `${data.totalCount.toLocaleString()} matching ${data.totalCount === 1 ? 'action' : 'actions'}`;
                     params.successCallback(data.items, data.totalCount);
                 } catch {
@@ -210,6 +223,10 @@
         clearTimeout(searchTimer);
         searchTimer = setTimeout(reload, 300);
     });
+    root.querySelectorAll('[data-tenant-filter], [data-resource-filter]').forEach(input => input.addEventListener('input', () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(reload, 300);
+    }));
     root.querySelectorAll('[data-status-value]').forEach(button => button.addEventListener('click', () => {
         status = button.dataset.statusValue;
         root.querySelectorAll('[data-status-value]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
@@ -315,6 +332,8 @@
             ['Service', row.serviceId, false],
             ['Agent ID', row.instanceId, true],
             ['Environment', row.environment, false],
+            ...(row.tenant ? [['Tenant', row.tenant, true]] : []),
+            ...(row.resource ? [['Resource', row.resource, true]] : []),
             ['Lane', row.lane, false],
             ['Attempts', row.attempts, false],
             ['Next attempt', formatDate(row.nextAttemptOnUtc), false],
