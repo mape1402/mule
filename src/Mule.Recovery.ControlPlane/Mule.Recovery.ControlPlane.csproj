@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.Recovery.ControlPlane</PackageId>
+    <Title>Mule Recovery Workbench Control Plane</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Failure analysis, bulk replay, and recovery tracking for Mule Control Plane.</Description>
+    <PackageTags>$(PackageTags);recovery;replay;control-plane;operations</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mule.Recovery.ControlPlane.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Mule.ControlPlane.Server\Mule.ControlPlane.Server.csproj" />
+  </ItemGroup>
+</Project>

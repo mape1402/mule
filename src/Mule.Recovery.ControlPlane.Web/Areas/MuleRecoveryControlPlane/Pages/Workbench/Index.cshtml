@@ -1,0 +1,63 @@
+@page
+@using System.Text.Json
+@model Mule.Recovery.ControlPlane.Web.Areas.MuleRecoveryControlPlane.Pages.Workbench.IndexModel
+@{ ViewData["Title"] = "Recovery"; }
+@section Head {
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.Recovery.ControlPlane.Web/css/recovery.css" asp-append-version="true" />
+}
+<main class="mule-recovery" data-recovery data-preview="@Url.Page(null, "Preview")" data-execute="@Url.Page(null, "Execute")" data-batch="@Url.Page(null, "Batch")" data-recent="@Url.Page(null, "Recent")">
+    @Html.AntiForgeryToken()
+    <header class="mule-recovery-head">
+        <div><span class="mule-eyebrow">Failure operations</span><h1>Recovery Workbench</h1></div>
+        <div class="mule-time-range" data-time-range role="group" aria-label="Recovery time range">
+            @foreach (var hours in new[] { 1, 3, 6 })
+            {
+                <button type="button" data-hours="@hours" aria-pressed="@(hours == 3 ? "true" : "false")">@hours.ToString()h</button>
+            }
+            @foreach (var days in new[] { 1, 7, 30, 90, 120 })
+            {
+                <button type="button" data-days="@days" aria-pressed="false">@days.ToString()d</button>
+            }
+        </div>
+    </header>
+    <section class="mule-recovery-metrics" aria-label="Recovery summary">
+        @foreach (var metric in new[] { "Total failures", "Returned", "Eligible", "Groups" })
+        {
+            <div><span>@metric</span><strong data-metric="@metric.ToLowerInvariant().Replace(" ", "-")" class="mule-skeleton">0</strong></div>
+        }
+    </section>
+    <section class="mule-recovery-chart-band">
+        <header><div><span class="mule-eyebrow">Failure signatures</span><h2>Top recurring failures</h2></div><span data-updated></span></header>
+        <div id="muleRecoveryChart" class="mule-recovery-chart mule-skeleton-block" aria-label="Top failure groups chart"></div>
+    </section>
+    <section class="mule-grid-surface mule-recovery-grid" aria-label="Failed actions">
+        <div class="mule-grid-commandbar">
+            <label class="mule-search-box"><i class="bi bi-search" aria-hidden="true"></i><input type="search" data-search placeholder="Search action, trace, correlation, or error" aria-label="Search failed actions" /></label>
+            <label class="mule-compact-filter"><span>Lane</span><input type="text" data-lane aria-label="Filter by lane" /></label>
+            <label class="mule-compact-filter"><span>Action</span><input type="text" data-action-key aria-label="Filter by action key" /></label>
+            <div class="mule-commandbar-end"><span data-feedback role="status" aria-live="polite"></span><button type="button" class="z-button z-button-primary" data-replay disabled><i class="bi bi-arrow-counterclockwise"></i><span data-replay-label>Replay selected</span></button><button type="button" class="mule-icon-button" data-refresh title="Refresh" aria-label="Refresh"><i class="bi bi-arrow-clockwise"></i></button></div>
+        </div>
+        <div id="muleRecoveryGrid" aria-label="Recovery candidates grid"></div>
+        <footer class="mule-grid-footer"><span class="mule-live-state"><i></i>Live updates</span><span data-result-count>0 failures</span></footer>
+    </section>
+    <dialog class="mule-recovery-dialog" data-replay-dialog>
+        <form method="dialog" data-replay-form>
+            <header><div><span class="mule-eyebrow">Bulk operation</span><h2>Replay failed actions</h2></div><button type="button" class="mule-icon-button" data-close aria-label="Close"><i class="bi bi-x-lg"></i></button></header>
+            <p><strong data-selected-count>0</strong> eligible actions selected.</p>
+            <label><span>Reason</span><textarea rows="3" data-reason placeholder="Describe why replay is safe"></textarea></label>
+            <label class="mule-check"><input type="checkbox" data-parallel /><span>Allow a new replay when one already exists</span></label>
+            <p data-dialog-error role="alert" hidden></p>
+            <footer><button type="button" class="secondary" data-close>Back</button><button type="submit" class="z-button z-button-primary">Queue replay</button></footer>
+        </form>
+    </dialog>
+</main>
+@section Scripts {
+    <script>window.MuleControlPlane = { hubPath: @Html.Raw(JsonSerializer.Serialize(Model.LiveHubPath)) };</script>
+    <script src="https://cdn.jsdelivr.net/npm/@@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/dist/ag-grid-community.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
+    <script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-live.js" asp-append-version="true"></script>
+    <script src="/_content/Mule.DurableActions.Recovery.ControlPlane.Web/js/recovery.js" asp-append-version="true"></script>
+}

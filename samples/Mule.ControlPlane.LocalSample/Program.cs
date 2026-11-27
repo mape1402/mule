@@ -29,6 +29,7 @@ builder.Services.AddMuleControlPlane(controlPlane => controlPlane
     })
     .UseEntityFrameworkCore(options => options.UseSqlite(controlPlaneDatabase))
     .UseMuleGovernance()
+    .UseMuleRecoveryWorkbench()
     .UseMuleScheduling()
     .UseWeb(options =>
     {
@@ -37,13 +38,15 @@ builder.Services.AddMuleControlPlane(controlPlane => controlPlane
         options.RequireAuthorization = false;
     })
     .UseMuleSchedulingWeb()
-    .UseMuleGovernanceWeb());
+    .UseMuleGovernanceWeb()
+    .UseMuleRecoveryWorkbenchWeb());
 builder.Services.AddScoped<PaymentService>();
 builder.Services.AddMule(mule => mule
     .UseEntityFrameworkCore<SampleRuntimeDbContext>()
     .Configure(options =>
     {
         options.MaxDegreeOfParallelism = 16;
+        options.MaxAttempts = 1;
         options.CleanupMode = MuleCleanupMode.Disabled;
     })
     .UseGovernance(governance => governance
@@ -140,12 +143,25 @@ app.MapPost("/sample/scheduling/enqueue", async (IMuleTaskScheduler scheduler, C
         cancellationToken);
     return Results.Accepted(value: receipt);
 });
+app.MapPost("/sample/enqueue-failure", async (IMuleClient mule, CancellationToken cancellationToken) =>
+{
+    var actionId = await mule.EnqueueAsync(
+        SampleActions.CapturePayment,
+        new CapturePayment($"failure-{Ulid.NewUlid()}", 999, Fail: true),
+        options =>
+        {
+            options.Lane = "payments";
+            options.CorrelationId = $"recovery-demo-{Ulid.NewUlid()}";
+        },
+        cancellationToken);
+    return Results.Accepted(value: new { ActionId = actionId });
+});
 
 await app.RunAsync();
 
 public sealed class SampleRuntimeDbContext(DbContextOptions<SampleRuntimeDbContext> options) : DbContext(options);
 
-public sealed record CapturePayment(string OrderId, decimal Amount);
+public sealed record CapturePayment(string OrderId, decimal Amount, bool Fail = false);
 public sealed record SettlementRequest(string Currency, int AccountCount);
 
 public static class SampleActions
@@ -155,10 +171,13 @@ public static class SampleActions
 
 public sealed class PaymentService
 {
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> DemoFailures = new();
+
     public async ValueTask CaptureAsync(MuleActionContext<CapturePayment> context, CancellationToken cancellationToken)
     {
         await Task.Delay(Random.Shared.Next(150, 650), cancellationToken);
-        if (Random.Shared.Next(0, 20) == 0)
+        if ((context.Payload.Fail && DemoFailures.TryAdd(context.Payload.OrderId, 0))
+            || Random.Shared.Next(0, 20) == 0)
             throw new InvalidOperationException($"The payment gateway rejected {context.Payload.OrderId}.");
     }
 }
