@@ -39,6 +39,18 @@ internal sealed class MuleRegistrationBuilder : IMuleRegistrationBuilder
     public IMuleRegistrationBuilder UseCleanup(MuleCleanupMode mode)
         => Configure(settings => settings.CleanupMode = mode);
 
+    public IMuleRegistrationBuilder UseCleanup(Action<IMuleCleanupBuilder> configure)
+    {
+        if (configure == null)
+            throw new ArgumentNullException(nameof(configure));
+
+        return Configure(settings =>
+        {
+            settings.Cleanup.IsConfigured = true;
+            configure(new MuleCleanupBuilder(settings.Cleanup));
+        });
+    }
+
     public IMuleRegistrationBuilder AddActionsFromAssembly(Assembly assembly)
     {
         if (assembly == null)
