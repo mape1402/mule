@@ -2,6 +2,7 @@ namespace Mule.Scheduling.ControlPlane.Web.Tests;
 
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
@@ -9,6 +10,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Mule.ControlPlane;
 using Mule.ControlPlane.Server;
 using Mule.ControlPlane.Storage.EntityFrameworkCore;
@@ -48,6 +50,8 @@ public sealed partial class MuleSchedulingControlPlaneWebTests
 
         var dashboard = await client.GetFromJsonAsync<JsonElement>("/operations/scheduling?handler=Snapshot&days=7");
         var schedules = await client.GetFromJsonAsync<JsonElement>("/operations/scheduling/schedules?handler=List&search=invoice");
+        var filteredSchedules = await client.GetFromJsonAsync<JsonElement>(
+            "/operations/scheduling/schedules?handler=List&serviceId=orders&environment=test");
         var executions = await client.GetFromJsonAsync<JsonElement>("/operations/scheduling/executions?handler=List&days=7&search=trace-42");
 
         Assert.Equal(1, dashboard.GetProperty("activeSchedules").GetInt32());
@@ -56,9 +60,17 @@ public sealed partial class MuleSchedulingControlPlaneWebTests
         var schedule = Assert.Single(schedules.EnumerateArray());
         Assert.Equal("orders", schedule.GetProperty("serviceId").GetString());
         Assert.Equal("invoice.hourly", schedule.GetProperty("name").GetString());
+        Assert.Single(filteredSchedules.EnumerateArray());
         var execution = Assert.Single(executions.EnumerateArray());
         Assert.Equal("trace-42", execution.GetProperty("correlationId").GetString());
         Assert.Equal("Failed", execution.GetProperty("status").GetString());
+
+        var hourly = await client.GetFromJsonAsync<JsonElement>(
+            "/operations/scheduling?handler=Snapshot&days=1&serviceId=orders&environment=test");
+        var normalized = await client.GetFromJsonAsync<JsonElement>(
+            "/operations/scheduling/executions?handler=List&days=2&serviceId=orders&environment=test");
+        Assert.Single(hourly.GetProperty("activity").EnumerateArray());
+        Assert.Single(normalized.EnumerateArray());
     }
 
     [Fact]
@@ -78,11 +90,153 @@ public sealed partial class MuleSchedulingControlPlaneWebTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.True(Ulid.TryParse(body.GetProperty("commandId").GetString(), out _));
+        Assert.True(Ulid.TryParse(body.GetProperty("commandId").GetString(), out var commandId));
         await using var scope = application.Services.CreateAsyncScope();
         var commands = await scope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>().GetCommandsAsync();
         var command = Assert.Single(commands);
         Assert.Equal(ControlPlaneCommandKind.Extension, command.Kind);
+        var store = scope.ServiceProvider.GetRequiredService<IControlPlaneServerStore>();
+        var claimed = Assert.Single(await store.ClaimCommandsAsync(Identity(), 1, Now));
+        await store.RecordCommandResultAsync(new()
+        {
+            CommandId = commandId,
+            Status = ControlPlaneCommandStatus.Completed,
+            Agent = Identity(),
+            OccurredOnUtc = Now,
+            Message = "done",
+            DispatchToken = claimed.DispatchToken
+        });
+        var completed = await client.GetFromJsonAsync<JsonElement>(
+            $"/operations/scheduling/schedules?handler=Command&commandId={commandId}");
+        Assert.Equal("Completed", completed.GetProperty("status").GetString());
+    }
+
+    [Theory]
+    [InlineData("resume")]
+    [InlineData("trigger")]
+    [InlineData("delete")]
+    public async Task ScheduleCommandEndpointAcceptsEverySupportedOperation(string operation)
+    {
+        await using var application = await CreateApplicationAsync();
+        var response = await SendCommandAsync(application.GetTestClient(), new
+        {
+            name = "invoice.hourly",
+            serviceId = "orders",
+            environment = "test",
+            operation,
+            reason = "coverage"
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ScheduleEndpointsRejectInvalidRequestsAndReportPendingCommands()
+    {
+        await using var application = await CreateApplicationAsync();
+        var client = application.GetTestClient();
+
+        var missingName = await SendCommandAsync(client, new
+        {
+            name = "",
+            serviceId = "orders",
+            environment = "test",
+            operation = "pause"
+        });
+        var invalidOperation = await SendCommandAsync(client, new
+        {
+            name = "invoice.hourly",
+            serviceId = "orders",
+            environment = "test",
+            operation = "invalid"
+        });
+        var invalidId = await client.GetAsync("/operations/scheduling/schedules?handler=Command&commandId=invalid");
+        var pending = await client.GetFromJsonAsync<JsonElement>(
+            $"/operations/scheduling/schedules?handler=Command&commandId={Ulid.NewUlid()}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, missingName.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidOperation.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidId.StatusCode);
+        Assert.Equal("Pending", pending.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task ScheduleCommandsHonorTheConfiguredAuthorizationPolicy()
+    {
+        await using var application = await CreateApplicationAsync(requireAuthorization: true);
+        await using var scope = application.Services.CreateAsyncScope();
+        var model = ActivatorUtilities.CreateInstance<
+            Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Schedules.IndexModel>(
+                scope.ServiceProvider);
+        model.PageContext = new Microsoft.AspNetCore.Mvc.RazorPages.PageContext
+        {
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
+            {
+                RequestServices = scope.ServiceProvider
+            }
+        };
+        var response = await model.OnPostCommandAsync(new(
+            "invoice.hourly", "orders", "test", "pause", null));
+
+        Assert.IsType<Microsoft.AspNetCore.Mvc.ForbidResult>(response);
+    }
+
+    [Fact]
+    public async Task PageModelsValidateDependenciesAndNullCommands()
+    {
+        await using var application = await CreateApplicationAsync();
+        await using var scope = application.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var queries = services.GetRequiredService<IMuleSchedulingControlPlaneQueryService>();
+        var options = services.GetRequiredService<IOptions<Mule.ControlPlane.Web.MuleControlPlaneWebOptions>>();
+        var time = services.GetRequiredService<TimeProvider>();
+        var commands = services.GetRequiredService<IControlPlaneCommandService>();
+        var authorization = services.GetRequiredService<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
+
+        Assert.Throws<ArgumentNullException>(() => new Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Dashboard.IndexModel(null, options, time));
+        Assert.Throws<ArgumentNullException>(() => new Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Dashboard.IndexModel(queries, null, time));
+        Assert.Throws<ArgumentNullException>(() => new Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Dashboard.IndexModel(queries, options, null));
+        Assert.Throws<ArgumentNullException>(() => new Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Executions.IndexModel(null, options, time));
+        Assert.Throws<ArgumentNullException>(() => new Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Executions.IndexModel(queries, null, time));
+        Assert.Throws<ArgumentNullException>(() => new Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Executions.IndexModel(queries, options, null));
+        Assert.Throws<ArgumentNullException>(() => new Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Schedules.IndexModel(null, commands, options, authorization, time));
+        Assert.Throws<ArgumentNullException>(() => new Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Schedules.IndexModel(queries, null, options, authorization, time));
+        Assert.Throws<ArgumentNullException>(() => new Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Schedules.IndexModel(queries, commands, null, authorization, time));
+        Assert.Throws<ArgumentNullException>(() => new Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Schedules.IndexModel(queries, commands, options, null, time));
+        Assert.Throws<ArgumentNullException>(() => new Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Schedules.IndexModel(queries, commands, options, authorization, null));
+
+        var model = new Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Schedules.IndexModel(
+            queries, commands, options, authorization, time)
+        {
+            PageContext = new Microsoft.AspNetCore.Mvc.RazorPages.PageContext
+            {
+                HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
+                {
+                    RequestServices = services
+                }
+            }
+        };
+        Assert.IsType<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>(await model.OnPostCommandAsync(null));
+        Assert.IsType<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>(await model.OnPostCommandAsync(new(
+            "invoice.hourly", "orders", "test", null, null)));
+
+        model.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, "scheduling-operator")],
+            "tests"));
+        Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(await model.OnPostCommandAsync(new(
+            "invoice.hourly", "orders", "test", "trigger", "manual verification")));
+        model.HttpContext.User = new ClaimsPrincipal();
+        Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(await model.OnPostCommandAsync(new(
+            "invoice.hourly", "orders", "test", "pause", "identity fallback")));
+        var stored = await services.GetRequiredService<IControlPlaneQueryService>().GetCommandsAsync();
+        Assert.Contains(stored, command => command.RequestedBy == "scheduling-operator");
+    }
+
+    [Fact]
+    public async Task EmptyRoutePrefixUsesTheSchedulingDefault()
+    {
+        await using var application = await CreateApplicationAsync(routePrefix: " ");
+        _ = application.Services.GetRequiredService<IOptions<Microsoft.AspNetCore.Mvc.RazorPages.RazorPagesOptions>>().Value;
     }
 
     [Fact]
@@ -107,20 +261,27 @@ public sealed partial class MuleSchedulingControlPlaneWebTests
         Assert.Contains(":root[data-zoorce-theme=\"dark\"]#muleSchedulingGrid", css);
     }
 
-    private static async Task<WebApplication> CreateApplicationAsync()
+    private static async Task<WebApplication> CreateApplicationAsync(
+        bool requireAuthorization = false,
+        string routePrefix = "operations")
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
         var databaseName = Guid.NewGuid().ToString();
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton<TimeProvider>(new FixedTimeProvider());
+        builder.Services.AddAuthorization(options =>
+        {
+            options.AddPolicy("MuleControlPlane.View", policy => policy.RequireAssertion(_ => true));
+            options.AddPolicy("MuleControlPlane.Execute", policy => policy.RequireAssertion(_ => false));
+        });
         builder.Services.AddMuleControlPlane(controlPlane => controlPlane
             .UseEntityFrameworkCore(options => options.UseInMemoryDatabase(databaseName))
             .UseMuleScheduling()
             .UseWeb(options =>
             {
-                options.RoutePrefix = "operations";
+                options.RoutePrefix = routePrefix;
                 options.ApplicationName = "Mule Operations";
-                options.RequireAuthorization = false;
+                options.RequireAuthorization = requireAuthorization;
             })
             .UseMuleSchedulingWeb());
         var application = builder.Build();

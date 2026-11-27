@@ -59,7 +59,9 @@ internal sealed class MuleSchedulingControlPlaneObserver : IMuleSchedulingObserv
     {
         ArgumentNullException.ThrowIfNull(value);
         return new(
-            value.Id.ToString(), value.ScheduleId?.ToString(), value.Name.Value, value.TaskKey.Value,
+            value.Id.ToString(),
+            value.ScheduleId is { } scheduleId ? scheduleId.ToString() : null,
+            value.Name.Value, value.TaskKey.Value,
             value.Source, value.Status, value.ScheduledOnUtc, value.NotBeforeUtc, value.Lane,
             value.CorrelationId, value.ActionId?.ToString(), value.MaterializationAttempts, value.LastError,
             value.CreatedOnUtc, value.UpdatedOnUtc, value.CompletedOnUtc);

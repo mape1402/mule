@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Mule.Scheduling.EntityFrameworkCore.Tests" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="8.0.18" />
     <ProjectReference Include="..\Mule.EntityFrameworkCore\Mule.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\Mule.Scheduling\Mule.Scheduling.csproj" />

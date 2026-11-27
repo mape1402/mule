@@ -89,6 +89,30 @@ public sealed class MuleScheduleManagerTests
         Assert.Contains("was not found", trigger.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ResumeRejectsAScheduleWithoutFutureOccurrences()
+    {
+        await using var provider = BuildProvider(new RecordingObserver());
+        var storage = provider.GetRequiredService<IMuleSchedulingStorage>();
+        var name = MuleTaskName.From("cleanup.expired");
+        await storage.UpsertScheduleAsync(new MuleSchedule
+        {
+            Name = name,
+            TaskKey = CleanupTask.Key,
+            Cron = "0 * * * *",
+            EndsOnUtc = Now.AddMinutes(-1),
+            Status = MuleScheduleStatus.Paused,
+            CreatedOnUtc = Now.AddDays(-1),
+            UpdatedOnUtc = Now.AddDays(-1)
+        });
+
+        await using var scope = provider.CreateAsyncScope();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await scope.ServiceProvider.GetRequiredService<IMuleScheduleManager>().ResumeAsync(name));
+
+        Assert.Contains("no future occurrence", error.Message, StringComparison.Ordinal);
+    }
+
     private static ServiceProvider BuildProvider(IMuleSchedulingObserver observer)
     {
         var services = new ServiceCollection();
