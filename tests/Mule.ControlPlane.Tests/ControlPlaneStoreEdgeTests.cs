@@ -394,9 +394,15 @@ public sealed class ControlPlaneStoreEdgeTests
 
         var oneDayDashboard = await queries.GetDashboardAsync(identity.ServiceId, identity.Environment, now.AddDays(-1));
         var thirtyDayDashboard = await queries.GetDashboardAsync(identity.ServiceId, identity.Environment, now.AddDays(-30));
+        var oneHourDashboard = await queries.GetDashboardAsync(identity.ServiceId, identity.Environment, now.AddHours(-1));
+        var threeHourDashboard = await queries.GetDashboardAsync(identity.ServiceId, identity.Environment, now.AddHours(-3));
+        var sixHourDashboard = await queries.GetDashboardAsync(identity.ServiceId, identity.Environment, now.AddHours(-6));
         var emptyDashboard = await queries.GetDashboardAsync(ServiceId.From("missing"), identity.Environment, now.AddDays(-1));
         Assert.InRange(oneDayDashboard.Activity.Count, 24, 26);
         Assert.InRange(thirtyDayDashboard.Activity.Count, 30, 32);
+        Assert.Empty(oneHourDashboard.Activity);
+        Assert.Empty(threeHourDashboard.Activity);
+        Assert.InRange(sixHourDashboard.Activity.Count, 12, 14);
         Assert.Empty(emptyDashboard.Activity);
         Assert.DoesNotContain(agents, item => item.InstanceId == staleIdentity.InstanceId);
         Assert.Contains(agents, item => item.InstanceId == identity.InstanceId);

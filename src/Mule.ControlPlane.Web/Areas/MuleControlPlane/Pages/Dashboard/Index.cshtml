@@ -27,9 +27,13 @@
         </div>
         <div class="mule-dashboard-toolbar-end">
             <div class="mule-time-range" data-time-range role="group" aria-label="Dashboard time range">
+                @foreach (var hours in new[] { 1, 3, 6 })
+                {
+                    <button type="button" data-hours="@hours" aria-pressed="@(hours == 3 ? "true" : "false")">@hours.ToString()h</button>
+                }
                 @foreach (var days in new[] { 1, 7, 30, 90, 120 })
                 {
-                    <button type="button" data-days="@days" aria-pressed="@(days == 7 ? "true" : "false")">@days.ToString()d</button>
+                    <button type="button" data-days="@days" aria-pressed="false">@days.ToString()d</button>
                 }
             </div>
             <button type="button" class="mule-dashboard-refresh" data-refresh title="Refresh dashboard" aria-label="Refresh dashboard"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i></button>
@@ -53,7 +57,7 @@
 
     <section class="mule-dashboard-charts" aria-label="Operational charts">
         <article class="mule-dashboard-panel panel-activity">
-            <header><div><h2>Action activity</h2><p>Created and terminal transitions during the selected period.</p></div><span data-range-label>7d</span></header>
+            <header><div><h2>Action activity</h2><p>Created and terminal transitions during the selected period.</p></div><span data-range-label>3h</span></header>
             <div id="mcpActivityChart" aria-label="Durable action activity"></div>
             <div class="mule-dashboard-chart-skeleton" data-dashboard-chart-skeleton aria-hidden="true"><span class="z-skeleton z-skeleton-line z-skeleton-animate"></span><span class="z-skeleton z-skeleton-line z-skeleton-animate"></span><span class="z-skeleton z-skeleton-line z-skeleton-animate"></span><span class="z-skeleton z-skeleton-line z-skeleton-animate"></span></div>
         </article>

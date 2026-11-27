@@ -690,6 +690,11 @@ body:has(.mule-actions-reference) {
         flex-wrap: wrap;
     }
 
+    .mule-commandbar-end {
+        width: 100%;
+        overflow-x: auto;
+    }
+
     .mule-search-box {
         width: 100%;
     }

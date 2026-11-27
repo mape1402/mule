@@ -8,12 +8,12 @@
     const dialog = root.querySelector('[data-command-dialog]');
     const dialogForm = root.querySelector('[data-command-form]');
     const feedback = root.querySelector('[data-feedback]');
-    const rangeButtons = [...root.querySelectorAll('[data-days]')];
+    const rangeButtons = [...root.querySelectorAll('[data-hours], [data-days]')];
     const token = root.querySelector('input[name="__RequestVerificationToken"]')?.value;
     let selected;
     let pendingCommand;
     let status = '';
-    let days = 7;
+    let range = { unit: 'hours', value: 3 };
     let compact = false;
     let searchTimer;
     let fitTimer;
@@ -75,9 +75,9 @@
                     const query = new URLSearchParams({
                         page: String(Math.floor(params.startRow / 50) + 1),
                         pageSize: '50',
-                        search: root.querySelector('[data-search]').value.trim(),
-                        days: String(days)
+                        search: root.querySelector('[data-search]').value.trim()
                     });
+                    query.set(range.unit, String(range.value));
                     if (status) query.set('status', status);
                     const response = await fetch(`${root.dataset.source}&${query}`, { headers: { Accept: 'application/json' } });
                     if (!response.ok) throw new Error('Actions unavailable');
@@ -216,9 +216,10 @@
         reload();
     }));
     rangeButtons.forEach(button => button.addEventListener('click', () => {
-        const selectedDays = Number(button.dataset.days);
-        if (selectedDays === days) return;
-        days = selectedDays;
+        const unit = button.hasAttribute('data-hours') ? 'hours' : 'days';
+        const value = Number(button.dataset[unit]);
+        if (range.unit === unit && range.value === value) return;
+        range = { unit, value };
         rangeButtons.forEach(candidate => candidate.setAttribute('aria-pressed', String(candidate === button)));
         closeInspector();
         reload();

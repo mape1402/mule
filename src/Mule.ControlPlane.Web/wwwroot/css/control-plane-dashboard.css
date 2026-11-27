@@ -310,6 +310,18 @@ body:has(.mule-dashboard-reference) {
         grid-template-rows: auto;
     }
 
+    .mule-dashboard-toolbar {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .mule-dashboard-toolbar-end {
+        width: 100%;
+        min-width: 0;
+        justify-content: flex-end;
+        overflow-x: auto;
+    }
+
     .mule-dashboard-charts {
         grid-template-columns: minmax(0, 1fr);
         grid-template-rows: repeat(4, 310px);

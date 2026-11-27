@@ -12,10 +12,10 @@
     const updated = root.querySelector('[data-dashboard-updated]');
     const refresh = root.querySelector('[data-refresh]');
     const rangeLabel = root.querySelector('[data-range-label]');
-    const rangeButtons = [...root.querySelectorAll('[data-days]')];
+    const rangeButtons = [...root.querySelectorAll('[data-hours], [data-days]')];
     let currentData;
     let request;
-    let days = 7;
+    let range = { unit: 'hours', value: 3 };
     let hasLoaded = false;
 
     function value(name, fallback) {
@@ -74,9 +74,9 @@
 
     function activityLabel(bucketOnUtc) {
         const date = new Date(bucketOnUtc);
-        if (days === 1)
+        if (range.unit === 'hours' || range.value === 1)
             return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        if (days === 7)
+        if (range.value === 7)
             return date.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', timeZone: 'UTC' });
         return date.toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
     }
@@ -201,7 +201,7 @@
         refresh?.classList.add('is-loading');
         try {
             const url = new URL(root.dataset.source, location.href);
-            url.searchParams.set('days', String(days));
+            url.searchParams.set(range.unit, String(range.value));
             const response = await fetch(url, {
                 headers: { Accept: 'application/json' },
                 signal: controller.signal
@@ -232,10 +232,11 @@
 
     refresh?.addEventListener('click', load);
     rangeButtons.forEach(button => button.addEventListener('click', () => {
-        const selectedDays = Number(button.dataset.days);
-        if (selectedDays === days) return;
-        days = selectedDays;
-        rangeLabel.textContent = `${days}d`;
+        const unit = button.hasAttribute('data-hours') ? 'hours' : 'days';
+        const value = Number(button.dataset[unit]);
+        if (range.unit === unit && range.value === value) return;
+        range = { unit, value };
+        rangeLabel.textContent = `${value}${unit === 'hours' ? 'h' : 'd'}`;
         rangeButtons.forEach(candidate => candidate.setAttribute('aria-pressed', String(candidate === button)));
         load();
     }));

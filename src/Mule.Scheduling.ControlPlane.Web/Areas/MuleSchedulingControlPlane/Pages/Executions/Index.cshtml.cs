@@ -31,10 +31,11 @@ public sealed class IndexModel : PageModel
         string environment = null,
         string search = null,
         int days = SchedulingTimeRange.DefaultDays,
+        int? hours = null,
         CancellationToken cancellationToken = default)
     {
         var items = await _queries.GetOccurrencesAsync(
-            SchedulingTimeRange.GetSinceUtc(days, _timeProvider),
+            SchedulingTimeRange.GetSinceUtc(days, hours, _timeProvider),
             string.IsNullOrWhiteSpace(serviceId) ? null : ServiceId.From(serviceId),
             string.IsNullOrWhiteSpace(environment) ? null : EnvironmentId.From(environment),
             search,
