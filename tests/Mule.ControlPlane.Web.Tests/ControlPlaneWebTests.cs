@@ -197,6 +197,71 @@ public sealed partial class ControlPlaneWebTests
     }
 
     [Fact]
+    public async Task ActionModelHandlesSparseMalformedAndUntrackedEventDetails()
+    {
+        var actionId = Ulid.NewUlid();
+        var queries = Substitute.For<IControlPlaneQueryService>();
+        queries.GetActionEventsAsync(actionId, Arg.Any<CancellationToken>()).Returns(
+        [
+            Event(actionId, 1, ControlPlaneEventKind.AttemptStarted, DateTimeOffset.UtcNow, "{}"u8.ToArray()) with
+            {
+                Metadata = null
+            },
+            Event(actionId, 2, ControlPlaneEventKind.AttemptFailed, DateTimeOffset.UtcNow, "[]"u8.ToArray()),
+            Event(actionId, 3, ControlPlaneEventKind.RetryScheduled, DateTimeOffset.UtcNow, "{"u8.ToArray()),
+            Event(actionId, 4, ControlPlaneEventKind.ActionCompleted, DateTimeOffset.UtcNow)
+        ]);
+        var commands = Substitute.For<IControlPlaneCommandService>();
+        var model = new Areas.MuleControlPlane.Pages.Actions.IndexModel(
+            queries,
+            commands,
+            Options.Create(new MuleControlPlaneWebOptions()),
+            Substitute.For<IAuthorizationService>())
+        {
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
+        };
+
+        var eventsResult = Assert.IsType<JsonResult>(await model.OnGetEventsAsync(actionId.ToString()));
+        var events = Assert.IsAssignableFrom<System.Collections.IEnumerable>(eventsResult.Value)
+            .Cast<object>()
+            .ToArray();
+        var missingCommand = Assert.IsType<JsonResult>(await model.OnGetCommandAsync(Ulid.NewUlid().ToString()));
+
+        Assert.Equal(4, events.Length);
+        Assert.NotNull(missingCommand.Value);
+
+        var commandId = Ulid.NewUlid();
+        commands.GetResultAsync(commandId, Arg.Any<CancellationToken>()).Returns(new ControlPlaneCommandResult
+        {
+            CommandId = commandId,
+            Status = ControlPlaneCommandStatus.Completed,
+            Agent = Identity(),
+            ErrorCode = "none",
+            Message = "done"
+        });
+        Assert.NotNull(Assert.IsType<JsonResult>(await model.OnGetCommandAsync(commandId.ToString())).Value);
+
+        var replayId = Ulid.NewUlid();
+        var toJson = typeof(Areas.MuleControlPlane.Pages.Actions.IndexModel).GetMethod(
+            "ToJson",
+            BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.NotNull(toJson.Invoke(null,
+        [
+            new ControlPlaneActionSummary
+            {
+                ActionId = actionId,
+                ServiceId = ServiceId.From("billing"),
+                Environment = EnvironmentId.From("test"),
+                InstanceId = InstanceId.From("billing-1"),
+                ActionKey = ActionKey.From("billing.capture"),
+                ReplayOfActionId = replayId,
+                ReplayRootActionId = replayId,
+                ReplayActionId = replayId
+            }
+        ]));
+    }
+
+    [Fact]
     public async Task DashboardAgentsAndCommandsReflectServerState()
     {
         await using var application = await CreateApplicationAsync();

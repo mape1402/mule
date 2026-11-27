@@ -261,6 +261,8 @@ public sealed class RedisCoverageTests
             await storage.MarkFailedAsync(durableOnly.Id, "durable", now, null);
             Assert.Equal(1, await storage.CleanCompletedAsync(now, 10));
             Assert.NotNull(await storage.GetOldestCompletedOnUtcAsync());
+            Assert.Empty(await storage.ReadCleanupPartitionsAsync());
+            Assert.Equal(0, await storage.CleanAsync(new MuleCleanupRequest("Lane-A", DurableActionStatus.Completed, now, 1)));
             await storage.SaveChangesAsync();
 
             Assert.True(durable.MarkCompletedCalled);
@@ -271,6 +273,9 @@ public sealed class RedisCoverageTests
             Assert.Equal(
                 MuleCancellationOutcome.NotSupported,
                 (await unsupportedStorage.CancelAsync(Ulid.NewUlid(), now)).Outcome);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => unsupportedStorage.ReadCleanupPartitionsAsync());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => unsupportedStorage.CleanAsync(
+                new MuleCleanupRequest("default", DurableActionStatus.Completed, now, 1)));
 
             var supported = Substitute.For<IMuleDurableStorage, IMuleCancellationStorage>();
             var expected = new MuleCancellationResult(Ulid.NewUlid(), MuleCancellationOutcome.Cancelled, now);
@@ -323,6 +328,7 @@ public sealed class RedisCoverageTests
         var execution = (IMuleExecutionStorage)durable;
         var now = DateTimeOffset.UtcNow;
         var durableAction = CreateAction("durable-execution", now.AddMinutes(-2));
+        durableAction.NextAttemptOnUtc = now.AddMinutes(-1);
         execution.ReadPendingCandidatesAsync(
                 Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
             .Returns([durableAction]);
@@ -739,7 +745,7 @@ public sealed class RedisCoverageTests
             LastError = status == DurableActionStatus.Failed ? "failed" : null
         };
 
-    private sealed class RecordingDurableStorage : IMuleDurableStorage, IMuleBatchTerminalStorage, IMuleStateProjectionStorage
+    private sealed class RecordingDurableStorage : IMuleDurableStorage, IMuleBatchTerminalStorage, IMuleStateProjectionStorage, IMuleCleanupStorage
     {
         public List<DurableAction> Added { get; } = new();
         public List<DurableAction> Pending { get; } = new();
@@ -804,6 +810,12 @@ public sealed class RedisCoverageTests
 
         public Task<DateTimeOffset?> GetOldestCompletedOnUtcAsync(CancellationToken cancellationToken = default)
             => Task.FromResult<DateTimeOffset?>(DateTimeOffset.UtcNow);
+
+        public Task<IReadOnlyCollection<MuleCleanupPartition>> ReadCleanupPartitionsAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyCollection<MuleCleanupPartition>>([]);
+
+        public Task<int> CleanAsync(MuleCleanupRequest request, CancellationToken cancellationToken = default)
+            => Task.FromResult(0);
 
         public Task SaveChangesAsync(CancellationToken cancellationToken = default)
             => Task.CompletedTask;

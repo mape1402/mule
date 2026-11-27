@@ -192,6 +192,33 @@ public sealed class ControlPlaneStoreConcurrencyTests
         Assert.Null(InvokeStatic<DateTimeOffset?>("ReadDateTimeOffset", "{"u8.ToArray(), "next"));
         var timestamp = now.AddMinutes(2);
         Assert.Equal(timestamp, InvokeStatic<DateTimeOffset?>("ReadDateTimeOffset", JsonSerializer.SerializeToUtf8Bytes(new { next = timestamp }), "next"));
+
+        Assert.Null(InvokeStatic<string>("ReadTraceId", (object)null));
+        Assert.Null(InvokeStatic<string>("ReadTraceId", "null"));
+        Assert.Null(InvokeStatic<string>("ReadTraceId", "{"));
+        Assert.Null(InvokeStatic<string>("ReadTraceId", "{}"));
+        Assert.Null(InvokeStatic<string>("ReadTraceId", JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["traceparent"] = "invalid"
+        })));
+        Assert.NotNull(InvokeStatic<string>("ReadTraceId", JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["TraceParent"] = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        })));
+
+        Assert.Null(InvokeStatic<int?>("ReadInt32", (object)null, "attempt"));
+        Assert.Null(InvokeStatic<int?>("ReadInt32", Array.Empty<byte>(), "attempt"));
+        Assert.Null(InvokeStatic<int?>("ReadInt32", "{}"u8.ToArray(), "attempt"));
+        Assert.Null(InvokeStatic<int?>("ReadInt32", JsonSerializer.SerializeToUtf8Bytes(new { attempt = long.MaxValue }), "attempt"));
+        Assert.Null(InvokeStatic<int?>("ReadInt32", "{"u8.ToArray(), "attempt"));
+        Assert.Equal(3, InvokeStatic<int?>("ReadInt32", JsonSerializer.SerializeToUtf8Bytes(new { attempt = 3 }), "attempt"));
+
+        Assert.Null(InvokeStatic<string>("ReadString", (object)null, "value"));
+        Assert.Null(InvokeStatic<string>("ReadString", Array.Empty<byte>(), "value"));
+        Assert.Null(InvokeStatic<string>("ReadString", "{}"u8.ToArray(), "value"));
+        Assert.Null(InvokeStatic<string>("ReadString", JsonSerializer.SerializeToUtf8Bytes(new { value = 3 }), "value"));
+        Assert.Null(InvokeStatic<string>("ReadString", "{"u8.ToArray(), "value"));
+        Assert.Equal("found", InvokeStatic<string>("ReadString", JsonSerializer.SerializeToUtf8Bytes(new { value = "found" }), "value"));
     }
 
     [Fact]
