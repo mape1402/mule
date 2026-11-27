@@ -68,6 +68,7 @@ builder.Services.AddMule(mule => mule
     .UsePayloads(payloads => payloads.For<CapturePayment>(
         SampleActions.CapturePayment,
         schema => schema.Contract("payments.capture").CurrentVersion(1)))
+    .UseOpenTelemetry()
     .For<PaymentService, CapturePayment>(SampleActions.CapturePayment,
         (service, context, cancellationToken) => service.CaptureAsync(context, cancellationToken))
     .UseScheduling(scheduling => scheduling
