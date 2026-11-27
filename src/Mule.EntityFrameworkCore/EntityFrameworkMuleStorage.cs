@@ -11,6 +11,7 @@ internal partial class EntityFrameworkMuleStorage<TDbContext> :
     IMuleReplayStorage,
     IMuleCancellationStorage,
     IMuleTerminalCancellationStorage,
+    IMuleCleanupStorage,
     IDisposable,
     IAsyncDisposable
     where TDbContext : DbContext
@@ -338,6 +339,135 @@ internal partial class EntityFrameworkMuleStorage<TDbContext> :
                 .Select(x => x.CompletedOnUtc)
                 .FirstOrDefault();
         }
+    }
+
+    public async Task<IReadOnlyCollection<MuleCleanupPartition>> ReadCleanupPartitionsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var partitions = await Actions
+            .AsNoTracking()
+            .Where(x =>
+                (x.Status == DurableActionStatus.Completed ||
+                 x.Status == DurableActionStatus.Failed ||
+                 x.Status == DurableActionStatus.Cancelled) &&
+                (x.TerminalOnUtc != null || x.CompletedOnUtc != null || x.CancelledOnUtc != null))
+            .Select(x => new { x.Lane, x.Status })
+            .Distinct()
+            .ToArrayAsync(cancellationToken);
+        var result = new List<MuleCleanupPartition>(partitions.Length);
+        foreach (var partition in partitions)
+        {
+            DateTimeOffset? oldest;
+            try
+            {
+                oldest = await Actions
+                    .AsNoTracking()
+                    .Where(x =>
+                        x.Lane == partition.Lane &&
+                        x.Status == partition.Status &&
+                        (x.TerminalOnUtc != null || x.CompletedOnUtc != null || x.CancelledOnUtc != null))
+                    .OrderBy(x => x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc)
+                    .Select(x => x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc)
+                    .FirstAsync(cancellationToken);
+            }
+            catch (Exception exception) when (ShouldFallbackToClientFiltering(exception))
+            {
+                var dates = await Actions
+                    .AsNoTracking()
+                    .Where(x => x.Lane == partition.Lane && x.Status == partition.Status)
+                    .Select(x => x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc)
+                    .ToArrayAsync(cancellationToken);
+                oldest = dates.Where(x => x != null).Min();
+            }
+            result.Add(new MuleCleanupPartition(partition.Lane, partition.Status, oldest.Value));
+        }
+
+        return result;
+    }
+
+    public async Task<int> CleanAsync(
+        MuleCleanupRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request == null)
+            throw new ArgumentNullException(nameof(request));
+        if (request.Status is not DurableActionStatus.Completed and not DurableActionStatus.Failed and not DurableActionStatus.Cancelled)
+            throw new ArgumentOutOfRangeException(nameof(request), request.Status, "Cleanup can only target terminal action statuses.");
+
+        var lane = NormalizeLane(request.Lane);
+        var query = Actions
+            .Where(x =>
+                x.Lane == lane &&
+                x.Status == request.Status &&
+                (x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc) <= request.OlderThanUtc);
+
+        if (request.Status == DurableActionStatus.Failed)
+        {
+            query = query.Where(action => !Replays.Any(replay =>
+                replay.SourceActionId == action.Id && replay.Status == MuleReplayStatus.Scheduled));
+        }
+
+        DurableAction[] actions;
+        try
+        {
+            actions = await query
+                .OrderBy(x => x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc)
+                .ThenBy(x => x.Id)
+                .Take(Math.Max(1, request.BatchSize))
+                .ToArrayAsync(cancellationToken);
+        }
+        catch (Exception exception) when (ShouldFallbackToClientFiltering(exception))
+        {
+            var candidates = await Actions
+                .Where(x => x.Lane == lane && x.Status == request.Status)
+                .ToArrayAsync(cancellationToken);
+            HashSet<Ulid> activeReplaySources = null;
+            if (request.Status == DurableActionStatus.Failed)
+            {
+                activeReplaySources = (await Replays
+                        .AsNoTracking()
+                        .Where(x => x.Status == MuleReplayStatus.Scheduled)
+                        .Select(x => x.SourceActionId)
+                        .ToArrayAsync(cancellationToken))
+                    .ToHashSet();
+            }
+
+            actions = candidates
+                .Where(x =>
+                    (x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc) <= request.OlderThanUtc &&
+                    (activeReplaySources == null || !activeReplaySources.Contains(x.Id)))
+                .OrderBy(x => x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc)
+                .ThenBy(x => x.Id)
+                .Take(Math.Max(1, request.BatchSize))
+                .ToArray();
+        }
+        if (actions.Length == 0)
+            return 0;
+
+        Actions.RemoveRange(actions);
+        var remaining = actions.Length;
+        while (remaining > 0)
+        {
+            try
+            {
+                await _dbContext.SaveChangesAsync(cancellationToken);
+                return remaining;
+            }
+            catch (DbUpdateConcurrencyException exception)
+            {
+                var conflicts = exception.Entries
+                    .Where(entry => entry.Entity is DurableAction)
+                    .ToArray();
+                if (conflicts.Length == 0)
+                    throw;
+
+                foreach (var conflict in conflicts)
+                    conflict.State = EntityState.Detached;
+                remaining -= conflicts.Length;
+            }
+        }
+
+        return 0;
     }
 
     public async Task SaveChangesAsync(CancellationToken cancellationToken = default)

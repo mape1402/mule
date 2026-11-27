@@ -32,6 +32,10 @@ internal sealed class RedisMuleKeyspace
 
     public string Cancelled => Status(DurableActionStatus.Cancelled);
 
+    public string CleanupMigration => $"{Root}:cleanup:migration";
+
+    public string ActiveReplaySources => $"{Root}:replays:active-sources";
+
     public string BacklogByLane => $"{Root}:metrics:backlog:lane";
 
     public string BacklogByActionKey => $"{Root}:metrics:backlog:action";
@@ -53,6 +57,16 @@ internal sealed class RedisMuleKeyspace
     public string Replay(Ulid requestId) => $"{Root}:replay:{requestId}";
 
     public string LaneDue(string lane) => $"{Root}:lane:{Hash(NormalizeLane(lane))}:due";
+
+    public string LaneStatus(string lane, DurableActionStatus status)
+        => $"{Root}:lane:{Hash(NormalizeLane(lane))}:status:{(int)status}";
+
+    public string CleanupBackfill(DurableActionStatus status)
+        => $"{Root}:cleanup:backfill:{(int)status}";
+
+    public string ReplayCleanupBackfill => $"{Root}:cleanup:backfill:replays";
+
+    public string ForStatus(DurableActionStatus status) => Status(status);
 
     public string DedupeField(ActionKey key, string deduplicationKey)
         => Hash($"{key.Value}\u001f{deduplicationKey}");

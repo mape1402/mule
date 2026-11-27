@@ -146,6 +146,72 @@ public sealed class EntityFrameworkStorageCoverageTests
     }
 
     [Fact]
+    public async Task Advanced_Cleanup_Should_Filter_Partitions_And_Protect_Active_Replays()
+    {
+        using var host = CreateHost(out var databasePath);
+        await EnsureDatabaseAsync(host);
+        var now = DateTimeOffset.UtcNow;
+        var completedA = CreateAction("cleanup-a", now.AddDays(-3), DurableActionStatus.Completed, completedOnUtc: now.AddDays(-2));
+        var completedB = CreateAction("cleanup-b", now.AddDays(-3), DurableActionStatus.Completed, completedOnUtc: now.AddDays(-2));
+        completedB.Lane = "Lane-B";
+        var failed = CreateAction("cleanup-failed", now.AddDays(-4), DurableActionStatus.Failed);
+        failed.TerminalOnUtc = now.AddDays(-3);
+
+        using (var scope = host.Services.CreateScope())
+        {
+            var storage = scope.ServiceProvider.GetRequiredService<IMuleStorage>();
+            await storage.AddRangeAsync([completedA, completedB, failed]);
+            await storage.SaveChangesAsync();
+            var replay = await scope.ServiceProvider.GetRequiredService<IMuleReplayStorage>().ScheduleAsync(
+                failed.Id,
+                new MuleReplayRequest { RequestId = Ulid.NewUlid(), RequestedBy = "cleanup-test" },
+                now);
+            Assert.Equal(MuleReplayOutcome.Scheduled, replay.Outcome);
+        }
+
+        using (var scope = host.Services.CreateScope())
+        {
+            var cleanup = Assert.IsAssignableFrom<IMuleCleanupStorage>(scope.ServiceProvider.GetRequiredService<IMuleStorage>());
+            var partitions = await cleanup.ReadCleanupPartitionsAsync();
+            Assert.Contains(partitions, x => x.Lane == "Lane-A" && x.Status == DurableActionStatus.Completed);
+            Assert.Contains(partitions, x => x.Lane == "Lane-B" && x.Status == DurableActionStatus.Completed);
+            Assert.Contains(partitions, x => x.Status == DurableActionStatus.Failed);
+
+            Assert.Equal(1, await cleanup.CleanAsync(new MuleCleanupRequest(
+                "Lane-A",
+                DurableActionStatus.Completed,
+                now.AddDays(-1),
+                10)));
+            Assert.Equal(0, await cleanup.CleanAsync(new MuleCleanupRequest(
+                "Lane-A",
+                DurableActionStatus.Failed,
+                now.AddDays(-1),
+                10)));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => cleanup.CleanAsync(null));
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => cleanup.CleanAsync(new MuleCleanupRequest(
+                "Lane-A",
+                DurableActionStatus.Pending,
+                now,
+                1)));
+        }
+
+        using (var scope = host.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TestDbContext>();
+            Assert.False(await db.Set<DurableAction>().AnyAsync(x => x.Id == completedA.Id));
+            Assert.True(await db.Set<DurableAction>().AnyAsync(x => x.Id == completedB.Id));
+            Assert.True(await db.Set<DurableAction>().AnyAsync(x => x.Id == failed.Id));
+            var indexes = db.Model.FindEntityType(typeof(DurableAction)).GetIndexes();
+            Assert.Contains(indexes, index => index.Properties.Select(x => x.Name).SequenceEqual(
+                [nameof(DurableAction.Status), nameof(DurableAction.TerminalOnUtc), nameof(DurableAction.Id)]));
+            Assert.Contains(indexes, index => index.Properties.Select(x => x.Name).SequenceEqual(
+                [nameof(DurableAction.Lane), nameof(DurableAction.Status), nameof(DurableAction.TerminalOnUtc), nameof(DurableAction.Id)]));
+        }
+
+        TryDelete(databasePath);
+    }
+
+    [Fact]
     public async Task SaveChanges_Should_Record_Duplicate_When_Host_Unique_Index_Fails()
     {
         var options = new DbContextOptionsBuilder<ThrowingDbContext>()

@@ -324,6 +324,61 @@ public sealed class RedisMuleTests : IAsyncLifetime
     }
 
     [RedisFact]
+    public async Task Advanced_Cleanup_Should_Filter_By_Lane_Status_And_Protect_Replays()
+    {
+        using var provider = CreateServices().BuildServiceProvider();
+        var now = DateTimeOffset.UtcNow;
+        var completed = TerminalAction("advanced-completed", "lane-a", DurableActionStatus.Completed, now.AddDays(-2));
+        var cancelled = TerminalAction("advanced-cancelled", "lane-a", DurableActionStatus.Cancelled, now.AddDays(-3));
+        var failed = TerminalAction("advanced-failed", "lane-b", DurableActionStatus.Failed, now.AddDays(-4));
+        MuleReplayResult replay;
+
+        using (var scope = provider.CreateScope())
+        {
+            var storage = scope.ServiceProvider.GetRequiredService<IMuleStorage>();
+            await storage.AddRangeAsync([completed, cancelled, failed]);
+            await storage.SaveChangesAsync();
+            replay = await scope.ServiceProvider.GetRequiredService<IMuleReplayStorage>().ScheduleAsync(
+                failed.Id,
+                new MuleReplayRequest { RequestId = Ulid.NewUlid(), RequestedBy = "redis-cleanup-test" },
+                now);
+        }
+
+        using (var scope = provider.CreateScope())
+        {
+            var cleanup = Assert.IsAssignableFrom<IMuleCleanupStorage>(scope.ServiceProvider.GetRequiredService<IMuleStorage>());
+            var partitions = await cleanup.ReadCleanupPartitionsAsync();
+            Assert.Contains(partitions, x => x.Lane == "lane-a" && x.Status == DurableActionStatus.Completed);
+            Assert.Contains(partitions, x => x.Lane == "lane-a" && x.Status == DurableActionStatus.Cancelled);
+            Assert.DoesNotContain(partitions, x => x.Lane == "lane-b" && x.Status == DurableActionStatus.Failed);
+            Assert.Equal(1, await cleanup.CleanAsync(new MuleCleanupRequest(
+                "lane-a",
+                DurableActionStatus.Completed,
+                now.AddDays(-1),
+                10)));
+            Assert.Equal(0, await cleanup.CleanAsync(new MuleCleanupRequest(
+                "lane-b",
+                DurableActionStatus.Failed,
+                now.AddDays(-1),
+                10)));
+        }
+
+        using (var scope = provider.CreateScope())
+        {
+            var cancellation = scope.ServiceProvider.GetRequiredService<IMuleCancellationStorage>();
+            Assert.Equal(
+                MuleCancellationOutcome.Cancelled,
+                (await cancellation.CancelAsync(replay.Replay.ReplayActionId, now.AddMinutes(1))).Outcome);
+            var cleanup = (IMuleCleanupStorage)scope.ServiceProvider.GetRequiredService<IMuleStorage>();
+            Assert.Equal(1, await cleanup.CleanAsync(new MuleCleanupRequest(
+                "lane-b",
+                DurableActionStatus.Failed,
+                now.AddDays(-1),
+                10)));
+        }
+    }
+
+    [RedisFact]
     public async Task Deferred_And_Expired_Claims_Should_Respect_The_Current_Redis_Owner()
     {
         using var provider = CreateServices().BuildServiceProvider();
@@ -478,6 +533,25 @@ public sealed class RedisMuleTests : IAsyncLifetime
         }
         throw new TimeoutException($"Timed out waiting for replay {requestId} to reach {status}.");
     }
+
+    private static DurableAction TerminalAction(
+        string payload,
+        string lane,
+        DurableActionStatus status,
+        DateTimeOffset terminalOnUtc)
+        => new()
+        {
+            Key = CaptureKey,
+            Lane = lane,
+            Payload = payload,
+            PayloadType = typeof(string).AssemblyQualifiedName,
+            DeduplicationKey = payload,
+            Status = status,
+            CreatedOnUtc = terminalOnUtc.AddMinutes(-1),
+            CompletedOnUtc = status == DurableActionStatus.Completed ? terminalOnUtc : null,
+            CancelledOnUtc = status == DurableActionStatus.Cancelled ? terminalOnUtc : null,
+            TerminalOnUtc = terminalOnUtc
+        };
 
     private static async Task CleanupAsync(string prefix)
     {

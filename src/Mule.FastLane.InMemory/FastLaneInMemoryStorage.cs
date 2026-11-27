@@ -1,6 +1,6 @@
 namespace Mule.FastLane.InMemory;
 
-internal sealed class FastLaneInMemoryStorage : IMuleStorage, IMuleExecutionStorage, IMuleCancellationStorage
+internal sealed class FastLaneInMemoryStorage : IMuleStorage, IMuleExecutionStorage, IMuleCancellationStorage, IMuleCleanupStorage
 {
     private readonly IMuleDurableStorage _durableStorage;
     private readonly InMemoryFastLaneBuffer _buffer;
@@ -224,6 +224,13 @@ internal sealed class FastLaneInMemoryStorage : IMuleStorage, IMuleExecutionStor
     public Task<DateTimeOffset?> GetOldestCompletedOnUtcAsync(CancellationToken cancellationToken = default)
         => _durableStorage.GetOldestCompletedOnUtcAsync(cancellationToken);
 
+    public Task<IReadOnlyCollection<MuleCleanupPartition>> ReadCleanupPartitionsAsync(
+        CancellationToken cancellationToken = default)
+        => CleanupStorage.ReadCleanupPartitionsAsync(cancellationToken);
+
+    public Task<int> CleanAsync(MuleCleanupRequest request, CancellationToken cancellationToken = default)
+        => CleanupStorage.CleanAsync(request, cancellationToken);
+
     public async Task SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         foreach (var action in _pendingAdds)
@@ -250,4 +257,9 @@ internal sealed class FastLaneInMemoryStorage : IMuleStorage, IMuleExecutionStor
         => _durableStorage as IMuleExecutionStorage
             ?? throw new NotSupportedException(
                 $"Durable storage '{_durableStorage.GetType().FullName}' does not support keyed execution or deferral.");
+
+    private IMuleCleanupStorage CleanupStorage
+        => _durableStorage as IMuleCleanupStorage
+            ?? throw new InvalidOperationException(
+                $"Advanced cleanup requires an IMuleCleanupStorage provider. '{_durableStorage.GetType().FullName}' does not support it.");
 }

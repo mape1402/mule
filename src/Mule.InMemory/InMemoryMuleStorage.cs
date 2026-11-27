@@ -9,7 +9,8 @@ internal sealed class InMemoryMuleStorage :
     IMuleStateProjectionStorage,
     IMuleReplayStorage,
     IMuleCancellationStorage,
-    IMuleTerminalCancellationStorage
+    IMuleTerminalCancellationStorage,
+    IMuleCleanupStorage
 {
     private readonly InMemoryMuleStore _store;
     private readonly MuleRuntimeMetrics _metrics;
@@ -142,6 +143,19 @@ internal sealed class InMemoryMuleStorage :
 
     public Task<DateTimeOffset?> GetOldestCompletedOnUtcAsync(CancellationToken cancellationToken = default)
         => Task.FromResult(_store.GetOldestCompletedOnUtc());
+
+    public Task<IReadOnlyCollection<MuleCleanupPartition>> ReadCleanupPartitionsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(_store.ReadCleanupPartitions());
+    }
+
+    public Task<int> CleanAsync(MuleCleanupRequest request, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(_store.Clean(request));
+    }
 
     public Task<MuleCancellationResult> CancelAsync(
         Ulid actionId,
