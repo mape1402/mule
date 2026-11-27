@@ -44,6 +44,8 @@ public sealed class MuleSettings
 
     public int CleanupBatchSize { get; set; } = 500;
 
+    public MuleCleanupSettings Cleanup { get; } = new();
+
     public int MaxAttempts { get; set; } = 10;
 
     public TimeSpan RetryDelay { get; set; } = TimeSpan.FromSeconds(30);

@@ -13,6 +13,8 @@ public interface IMuleRegistrationBuilder
 
     IMuleRegistrationBuilder UseCleanup(MuleCleanupMode mode);
 
+    IMuleRegistrationBuilder UseCleanup(Action<IMuleCleanupBuilder> configure);
+
     IMuleRegistrationBuilder AddActionsFromAssembly(Assembly assembly);
 
     IMuleRegistrationBuilder AddActionsFromAssemblyContaining<TMarker>();
