@@ -1,19 +1,20 @@
 namespace Mule.EntityFrameworkCore.Internal;
 
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-internal sealed class MuleDbContextOptionsExtension : IDbContextOptionsExtension
+internal sealed class MuleDbContextOptionsExtension : IDbContextOptionsExtension, IMuleEntityFrameworkModelExtension
 {
     private DbContextOptionsExtensionInfo _info;
 
     public MuleDbContextOptionsExtension(Action<MuleEntityFrameworkOptions> configureModel = null)
     {
-        ConfigureModel = configureModel;
+        Configure = configureModel;
     }
 
-    public Action<MuleEntityFrameworkOptions> ConfigureModel { get; }
+    public Action<MuleEntityFrameworkOptions> Configure { get; }
 
     public DbContextOptionsExtensionInfo Info => _info ??= new ExtensionInfo(this);
 
@@ -25,6 +26,9 @@ internal sealed class MuleDbContextOptionsExtension : IDbContextOptionsExtension
     public void Validate(IDbContextOptions options)
     {
     }
+
+    public void ConfigureModel(ModelBuilder modelBuilder)
+        => modelBuilder.UseMuleModel(Configure);
 
     private sealed class ExtensionInfo : DbContextOptionsExtensionInfo
     {
@@ -43,7 +47,7 @@ internal sealed class MuleDbContextOptionsExtension : IDbContextOptionsExtension
         public override int GetServiceProviderHashCode()
             => HashCode.Combine(
                 typeof(MuleDbContextOptionsExtension),
-                _extension.ConfigureModel?.GetHashCode() ?? 0);
+                _extension.Configure?.GetHashCode() ?? 0);
 
         public override void PopulateDebugInfo(IDictionary<string, string> debugInfo)
             => debugInfo["Mule"] = "1";
