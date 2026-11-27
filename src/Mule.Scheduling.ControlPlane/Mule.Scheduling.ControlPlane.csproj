@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.Scheduling.ControlPlane</PackageId>
+    <Title>Mule Scheduling Control Plane Integration</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Control Plane events, projections, commands, and local or central operations for Mule Scheduling.</Description>
+    <PackageTags>$(PackageTags);scheduling;control-plane;operations</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mule.Scheduling\Mule.Scheduling.csproj" />
+    <ProjectReference Include="..\Mule.ControlPlane.Agent\Mule.ControlPlane.Agent.csproj" />
+    <ProjectReference Include="..\Mule.ControlPlane.Server\Mule.ControlPlane.Server.csproj" />
+  </ItemGroup>
+</Project>

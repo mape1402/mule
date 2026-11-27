@@ -1,0 +1,16 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.Scheduling.Testing</PackageId>
+    <Title>Mule Scheduling Testing</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Deterministic clock, in-memory scheduling storage, and assertions for testing Mule scheduled tasks.</Description>
+    <PackageTags>$(PackageTags);scheduling;testing;test-harness</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mule.Scheduling\Mule.Scheduling.csproj" />
+    <ProjectReference Include="..\Mule.Testing\Mule.Testing.csproj" />
+  </ItemGroup>
+</Project>
