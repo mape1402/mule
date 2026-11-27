@@ -60,7 +60,13 @@ public sealed class EntityFrameworkMuleTests
         using (var scope = host.Services.CreateScope())
         {
             var client = scope.ServiceProvider.GetRequiredService<IMuleClient>();
-            await client.EnqueueAsync(Key, new TestPayload("stored"));
+            await client.EnqueueAsync(Key, new TestPayload("stored"), options =>
+            {
+                options.PayloadVersion = 3;
+                options.Tenant = TenantKey.From("tenant:north");
+                options.Resource = ResourceKey.From("payments.api");
+                options.DeadlineOnUtc = DateTimeOffset.UtcNow.AddMinutes(5);
+            });
         }
 
         using (var scope = host.Services.CreateScope())
@@ -70,6 +76,10 @@ public sealed class EntityFrameworkMuleTests
 
             Assert.Equal(Key, action.Key);
             Assert.Equal(DurableActionStatus.Pending, action.Status);
+            Assert.Equal(3, action.PayloadVersion);
+            Assert.Equal(TenantKey.From("tenant:north"), action.Tenant);
+            Assert.Equal(ResourceKey.From("payments.api"), action.Resource);
+            Assert.NotNull(action.DeadlineOnUtc);
         }
 
         TryDelete(databasePath);

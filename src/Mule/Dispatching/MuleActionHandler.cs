@@ -22,10 +22,10 @@ internal sealed class MuleActionHandler<TService, TPayload> : IMuleActionHandler
 
     public async ValueTask<MuleActionDeferral> ExecuteAsync(DurableAction action, IServiceProvider services, CancellationToken cancellationToken)
     {
-        var serializer = services.GetRequiredService<IMuleSerializer>();
         var service = services.GetRequiredService<TService>();
         var payloadType = Type.GetType(action.PayloadType, throwOnError: true);
-        var payload = (TPayload)serializer.Deserialize(action.Payload, payloadType);
+        var payload = (TPayload)await MulePayloadPipelineResolver.GetPayloadPipeline(services)
+            .DeserializeAsync(action, payloadType, cancellationToken);
         var context = new MuleActionContext<TPayload>(action, services, payload);
 
         await _execute(service, context, cancellationToken);
@@ -48,9 +48,9 @@ internal sealed class ActivatorMuleActionHandler<TAction, TPayload> : IMuleActio
 
     public async ValueTask<MuleActionDeferral> ExecuteAsync(DurableAction action, IServiceProvider services, CancellationToken cancellationToken)
     {
-        var serializer = services.GetRequiredService<IMuleSerializer>();
         var payloadType = Type.GetType(action.PayloadType, throwOnError: true);
-        var payload = (TPayload)serializer.Deserialize(action.Payload, payloadType);
+        var payload = (TPayload)await MulePayloadPipelineResolver.GetPayloadPipeline(services)
+            .DeserializeAsync(action, payloadType, cancellationToken);
         var context = new MuleActionContext<TPayload>(action, services, payload);
         var handler = ActivatorUtilities.CreateInstance<TAction>(services);
 
@@ -78,13 +78,13 @@ internal sealed class ActivatorMuleActionHandler : IMuleActionHandler
 
     public async ValueTask<MuleActionDeferral> ExecuteAsync(DurableAction action, IServiceProvider services, CancellationToken cancellationToken)
     {
-        var serializer = services.GetRequiredService<IMuleSerializer>();
         var storedPayloadType = Type.GetType(action.PayloadType, throwOnError: true);
 
         if (!_payloadType.IsAssignableFrom(storedPayloadType))
             throw new InvalidOperationException($"Mule action '{Key}' expects payload type '{_payloadType.FullName}' but received '{storedPayloadType.FullName}'.");
 
-        var payload = serializer.Deserialize(action.Payload, storedPayloadType);
+        var payload = await MulePayloadPipelineResolver.GetPayloadPipeline(services)
+            .DeserializeAsync(action, storedPayloadType, cancellationToken);
         var contextType = typeof(MuleActionContext<>).MakeGenericType(_payloadType);
         var context = Activator.CreateInstance(contextType, action, services, payload);
         var handler = ActivatorUtilities.CreateInstance(services, _actionType);
@@ -96,5 +96,17 @@ internal sealed class ActivatorMuleActionHandler : IMuleActionHandler
         var result = method.Invoke(handler, new[] { context, cancellationToken });
         await (ValueTask)result;
         return ((MuleActionContext)context).GetDeferral();
+    }
+}
+
+file static class MulePayloadPipelineResolver
+{
+    public static IMulePayloadPipeline GetPayloadPipeline(IServiceProvider services)
+    {
+        var pipeline = services.GetService<IMulePayloadPipeline>();
+        if (pipeline != null)
+            return pipeline;
+
+        return new DefaultMulePayloadPipeline(services.GetRequiredService<IMuleSerializer>());
     }
 }

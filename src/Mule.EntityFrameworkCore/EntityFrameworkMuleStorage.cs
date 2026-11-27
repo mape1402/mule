@@ -700,6 +700,10 @@ internal partial class EntityFrameworkMuleStorage<TDbContext> :
         target.Lane = source.Lane;
         target.Payload = source.Payload;
         target.PayloadType = source.PayloadType;
+        target.PayloadVersion = source.PayloadVersion;
+        target.Tenant = source.Tenant;
+        target.Resource = source.Resource;
+        target.DeadlineOnUtc = source.DeadlineOnUtc;
         target.Metadata = source.Metadata;
         target.CorrelationId = source.CorrelationId;
         target.DeduplicationKey = source.DeduplicationKey;

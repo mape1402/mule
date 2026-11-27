@@ -94,6 +94,10 @@ public sealed class CoreCoverageTests
             Lane = "critical",
             CorrelationId = "corr",
             DeduplicationKey = "dedupe",
+            PayloadVersion = 2,
+            Tenant = TenantKey.From("tenant:north"),
+            Resource = ResourceKey.From("payments.api"),
+            DeadlineOnUtc = DateTimeOffset.UtcNow.AddMinutes(5),
             Metadata = JsonSerializer.Serialize(new Dictionary<string, string> { ["tenant"] = "elysium" })
         };
         using var services = new ServiceCollection().BuildServiceProvider();
@@ -105,6 +109,10 @@ public sealed class CoreCoverageTests
         Assert.Equal("critical", context.Lane);
         Assert.Equal("corr", context.CorrelationId);
         Assert.Equal("dedupe", context.DeduplicationKey);
+        Assert.Equal(2, context.PayloadVersion);
+        Assert.Equal(TenantKey.From("tenant:north"), context.Tenant);
+        Assert.Equal(ResourceKey.From("payments.api"), context.Resource);
+        Assert.Equal(action.DeadlineOnUtc, context.DeadlineOnUtc);
         Assert.Equal("elysium", context.Metadata["tenant"]);
         Assert.Same(services, context.Services);
         var emptyContext = new MuleActionContext(new DurableAction(), services);
@@ -149,6 +157,10 @@ public sealed class CoreCoverageTests
                 options.Lane = " ";
                 options.CorrelationId = "corr";
                 options.DeduplicationKey = "same";
+                options.PayloadVersion = 4;
+                options.Tenant = TenantKey.From("tenant:north");
+                options.Resource = ResourceKey.From("payments.api");
+                options.DeadlineOnUtc = DateTimeOffset.UtcNow.AddMinutes(5);
                 options.TraceContext = traceContext;
                 options.Metadata["source"] = "test";
             }),
@@ -159,11 +171,19 @@ public sealed class CoreCoverageTests
         Assert.True(storage.Saved);
         Assert.Equal(2, storage.Actions.Count);
         Assert.Equal(MuleSettings.DefaultLane, storage.Actions[0].Lane);
+        Assert.Equal(4, storage.Actions[0].PayloadVersion);
+        Assert.Equal(TenantKey.From("tenant:north"), storage.Actions[0].Tenant);
+        Assert.Equal(ResourceKey.From("payments.api"), storage.Actions[0].Resource);
+        Assert.NotNull(storage.Actions[0].DeadlineOnUtc);
         Assert.Contains("\"source\":\"test\"", storage.Actions[0].Metadata);
         using (var metadata = JsonDocument.Parse(storage.Actions[0].Metadata))
         {
             Assert.Contains(traceContext.TraceId.ToHexString(), metadata.RootElement.GetProperty("traceparent").GetString());
             Assert.Equal("vendor=value", metadata.RootElement.GetProperty("tracestate").GetString());
+            Assert.Equal("tenant:north", metadata.RootElement.GetProperty(MuleMetadata.Tenant).GetString());
+            Assert.Equal("payments.api", metadata.RootElement.GetProperty(MuleMetadata.Resource).GetString());
+            Assert.Equal("4", metadata.RootElement.GetProperty(MuleMetadata.PayloadVersion).GetString());
+            Assert.True(metadata.RootElement.TryGetProperty(MuleMetadata.Deadline, out _));
         }
         using (var services = new ServiceCollection().BuildServiceProvider())
         {

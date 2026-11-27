@@ -8,6 +8,7 @@ internal sealed class MuleClient : IMuleClient
 {
     private readonly IMuleStorage _storage;
     private readonly IMuleSerializer _serializer;
+    private readonly IMulePayloadPipeline _payloadPipeline;
     private readonly IMuleCommitNotifier _commitNotifier;
     private readonly IMuleLifecycleObserver _lifecycle;
 
@@ -15,10 +16,12 @@ internal sealed class MuleClient : IMuleClient
         IMuleStorage storage,
         IMuleSerializer serializer,
         IMuleCommitNotifier commitNotifier,
-        IMuleLifecycleObserver lifecycle = null)
+        IMuleLifecycleObserver lifecycle = null,
+        IMulePayloadPipeline payloadPipeline = null)
     {
         _storage = storage ?? throw new ArgumentNullException(nameof(storage));
         _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
+        _payloadPipeline = payloadPipeline ?? new DefaultMulePayloadPipeline(_serializer);
         _commitNotifier = commitNotifier ?? throw new ArgumentNullException(nameof(commitNotifier));
         _lifecycle = lifecycle ?? new NullMuleLifecycleObserver();
     }
@@ -49,9 +52,8 @@ internal sealed class MuleClient : IMuleClient
         if (intents == null)
             throw new ArgumentNullException(nameof(intents));
 
-        var actions = intents
-            .Select(CreateAction)
-            .ToArray();
+        var actionTasks = intents.Select(intent => CreateActionAsync(intent, cancellationToken).AsTask());
+        var actions = await Task.WhenAll(actionTasks);
 
         if (actions.Length == 0)
             return Array.Empty<Ulid>();
@@ -85,7 +87,9 @@ internal sealed class MuleClient : IMuleClient
         return actionIds;
     }
 
-    private DurableAction CreateAction(MuleIntent intent)
+    private async ValueTask<DurableAction> CreateActionAsync(
+        MuleIntent intent,
+        CancellationToken cancellationToken)
     {
         if (intent == null)
             throw new ArgumentException("Intent collection cannot contain null values.", nameof(intent));
@@ -98,14 +102,32 @@ internal sealed class MuleClient : IMuleClient
 
         var options = new EnqueueOptions();
         intent.Configure?.Invoke(options);
-        var metadata = MuleTraceContext.Capture(options.Metadata, options.TraceContext);
+        var metadata = new Dictionary<string, string>(
+            MuleTraceContext.Capture(options.Metadata, options.TraceContext),
+            StringComparer.OrdinalIgnoreCase);
+        var serialized = await _payloadPipeline.SerializeAsync(
+            intent.Key,
+            intent.Payload,
+            options.PayloadVersion,
+            cancellationToken);
+        if (options.Tenant is { } tenant)
+            metadata[MuleMetadata.Tenant] = tenant.Value;
+        if (options.Resource is { } resource)
+            metadata[MuleMetadata.Resource] = resource.Value;
+        metadata[MuleMetadata.PayloadVersion] = serialized.Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (options.DeadlineOnUtc is { } deadline)
+            metadata[MuleMetadata.Deadline] = deadline.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
 
         return new DurableAction
         {
             Key = intent.Key,
             Lane = string.IsNullOrWhiteSpace(options.Lane) ? MuleSettings.DefaultLane : options.Lane,
-            Payload = _serializer.Serialize(intent.Payload),
-            PayloadType = intent.Payload.GetType().AssemblyQualifiedName,
+            Payload = serialized.Content,
+            PayloadType = serialized.Type,
+            PayloadVersion = serialized.Version,
+            Tenant = options.Tenant,
+            Resource = options.Resource,
+            DeadlineOnUtc = options.DeadlineOnUtc,
             Metadata = metadata.Count == 0 ? null : JsonSerializer.Serialize(metadata),
             CorrelationId = options.CorrelationId,
             DeduplicationKey = options.DeduplicationKey,

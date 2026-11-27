@@ -14,6 +14,14 @@ public sealed class DurableAction
 
     public string PayloadType { get; set; }
 
+    public int PayloadVersion { get; set; } = 1;
+
+    public TenantKey? Tenant { get; set; }
+
+    public ResourceKey? Resource { get; set; }
+
+    public DateTimeOffset? DeadlineOnUtc { get; set; }
+
     public string Metadata { get; set; }
 
     public string CorrelationId { get; set; }

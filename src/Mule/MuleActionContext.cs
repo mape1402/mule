@@ -26,6 +26,14 @@ public class MuleActionContext
 
     public string DeduplicationKey => Action.DeduplicationKey;
 
+    public int PayloadVersion => Action.PayloadVersion;
+
+    public TenantKey? Tenant => Action.Tenant;
+
+    public ResourceKey? Resource => Action.Resource;
+
+    public DateTimeOffset? DeadlineOnUtc => Action.DeadlineOnUtc;
+
     public ActivityContext? TraceContext => MuleTraceContext.Read(Metadata);
 
     public ActivityTraceId? TraceId => TraceContext?.TraceId;

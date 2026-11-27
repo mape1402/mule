@@ -5,7 +5,7 @@ internal static class RedisMuleScripts
     public const string AddActions = """
 local prefix = ARGV[1]
 local count = tonumber(ARGV[2])
-local width = 24
+local width = 28
 local added = 0
 local duplicates = 0
 
@@ -46,6 +46,10 @@ for index = 0, count - 1 do
             'laneDue', laneDue,
             'payload', ARGV[offset + 5],
             'payloadType', ARGV[offset + 6],
+            'tenant', ARGV[offset + 24],
+            'resource', ARGV[offset + 25],
+            'payloadVersion', ARGV[offset + 26],
+            'deadline', ARGV[offset + 27],
             'metadata', ARGV[offset + 7],
             'correlation', ARGV[offset + 8],
             'dedupe', ARGV[offset + 9],
@@ -668,12 +672,18 @@ if redis.call('HGET', KEYS[1], 'action') ~= ARGV[2] then return 2 end
 
 local outcome = 1
 if redis.call('EXISTS', KEYS[2]) == 0 then
+    local sourceKey = ARGV[15] .. ':action:' .. redis.call('HGET', KEYS[1], 'source')
     local dedupeField = ARGV[12]
     if dedupeField ~= '' then redis.call('HSET', KEYS[3], dedupeField, ARGV[2]) end
     redis.call('HSET', KEYS[2],
         'id', ARGV[2], 'ct', ARGV[3], 'key', ARGV[4],
         'lane', ARGV[5], 'laneDue', ARGV[6], 'payload', ARGV[7],
-        'payloadType', ARGV[8], 'metadata', ARGV[9],
+        'payloadType', ARGV[8],
+        'tenant', redis.call('HGET', sourceKey, 'tenant') or '',
+        'resource', redis.call('HGET', sourceKey, 'resource') or '',
+        'payloadVersion', redis.call('HGET', sourceKey, 'payloadVersion') or '1',
+        'deadline', redis.call('HGET', sourceKey, 'deadline') or '',
+        'metadata', ARGV[9],
         'correlation', ARGV[10], 'dedupe', ARGV[11],
         'dedupeField', dedupeField, 'status', 0, 'attempts', 0,
         'error', '', 'created', ARGV[13], 'locked', '', 'started', '',

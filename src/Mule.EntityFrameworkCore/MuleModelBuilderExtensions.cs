@@ -15,6 +15,12 @@ public static class MuleModelBuilderExtensions
         var actionKeyConverter = new ValueConverter<ActionKey, string>(
             key => key.Value,
             value => ActionKey.From(value));
+        var tenantKeyConverter = new ValueConverter<TenantKey, string>(
+            key => key.Value,
+            value => TenantKey.From(value));
+        var resourceKeyConverter = new ValueConverter<ResourceKey, string>(
+            key => key.Value,
+            value => ResourceKey.From(value));
         var ulidConverter = new ValueConverter<Ulid, string>(
             id => id.ToString(),
             value => Ulid.Parse(value));
@@ -44,6 +50,10 @@ public static class MuleModelBuilderExtensions
                 .IsRequired();
             entity.Property(x => x.Payload).IsRequired();
             entity.Property(x => x.PayloadType).HasMaxLength(512).IsRequired();
+            entity.Property(x => x.PayloadVersion).IsRequired();
+            entity.Property(x => x.Tenant).HasConversion(tenantKeyConverter).HasMaxLength(128);
+            entity.Property(x => x.Resource).HasConversion(resourceKeyConverter).HasMaxLength(128);
+            entity.Property(x => x.DeadlineOnUtc);
             entity.Property(x => x.Metadata);
             entity.Property(x => x.CorrelationId).HasMaxLength(128);
             entity.Property(x => x.DeduplicationKey).HasMaxLength(256);
@@ -55,6 +65,8 @@ public static class MuleModelBuilderExtensions
             entity.Property(x => x.CancelledOnUtc);
             entity.Property(x => x.TerminalOnUtc);
             entity.HasIndex(x => new { x.Lane, x.Status, x.NextAttemptOnUtc, x.CreatedOnUtc });
+            entity.HasIndex(x => new { x.Tenant, x.Status, x.NextAttemptOnUtc, x.CreatedOnUtc });
+            entity.HasIndex(x => new { x.Resource, x.Status, x.NextAttemptOnUtc, x.CreatedOnUtc });
             entity.HasIndex(x => new { x.Status, x.PendingReason, x.NextAttemptOnUtc });
             entity.HasIndex(x => new { x.Status, x.LockedOnUtc });
             entity.HasIndex(x => new { x.Status, x.CompletedOnUtc });
