@@ -6,14 +6,18 @@ using Mule.ControlPlane.Agent;
 using Mule.ControlPlane.Server;
 using Mule.ControlPlane.Storage.EntityFrameworkCore;
 using Mule.EntityFrameworkCore;
+using Mule.Scheduling;
+using Mule.Scheduling.ControlPlane;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseStaticWebAssets();
 builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.Warning);
 var data = Path.Combine(builder.Environment.ContentRootPath, ".data");
 Directory.CreateDirectory(data);
-var runtimeDatabase = $"Data Source={Path.Combine(data, "runtime.db")}";
-var controlPlaneDatabase = $"Data Source={Path.Combine(data, "control-plane.db")}";
+var runtimeDatabase = builder.Configuration.GetConnectionString("Runtime")
+    ?? $"Data Source={Path.Combine(data, "runtime.db")}";
+var controlPlaneDatabase = builder.Configuration.GetConnectionString("ControlPlane")
+    ?? $"Data Source={Path.Combine(data, "control-plane.db")}";
 
 builder.Services.AddDbContext<SampleRuntimeDbContext>(options => options.UseSqlite(runtimeDatabase));
 builder.Services.AddMuleControlPlane(controlPlane => controlPlane
@@ -23,12 +27,14 @@ builder.Services.AddMuleControlPlane(controlPlane => controlPlane
         options.AgentOfflineAfter = TimeSpan.FromSeconds(20);
     })
     .UseEntityFrameworkCore(options => options.UseSqlite(controlPlaneDatabase))
+    .UseMuleScheduling()
     .UseWeb(options =>
     {
         options.ApplicationName = "Mule Local Operations";
         options.RoutePrefix = "operations";
         options.RequireAuthorization = false;
-    }));
+    })
+    .UseMuleSchedulingWeb());
 builder.Services.AddScoped<PaymentService>();
 builder.Services.AddMule(mule => mule
     .UseEntityFrameworkCore<SampleRuntimeDbContext>()
@@ -39,6 +45,15 @@ builder.Services.AddMule(mule => mule
     })
     .For<PaymentService, CapturePayment>(SampleActions.CapturePayment,
         (service, context, cancellationToken) => service.CaptureAsync(context, cancellationToken))
+    .UseScheduling(scheduling => scheduling
+        .Configure(options =>
+        {
+            options.Mode = MuleSchedulingMode.Scheduled;
+            options.ScheduleBatchSize = 100;
+            options.OccurrenceBatchSize = 500;
+        })
+        .AddTask<SettlementTask, SettlementRequest>()
+        .UseEntityFrameworkCore<SampleRuntimeDbContext>())
     .UseControlPlaneAgent(options =>
     {
         options.Identity = new ControlPlaneAgentIdentity
@@ -53,6 +68,7 @@ builder.Services.AddMule(mule => mule
         options.DispatchInterval = TimeSpan.FromSeconds(1);
         options.HeartbeatInterval = TimeSpan.FromSeconds(5);
     }, agent => agent
+        .UseMuleScheduling()
         .UseEntityFrameworkCoreJournal<SampleRuntimeDbContext>()
         .UseLocalTransport()));
 
@@ -61,6 +77,17 @@ await using (var scope = app.Services.CreateAsyncScope())
 {
     await scope.ServiceProvider.GetRequiredService<SampleRuntimeDbContext>().Database.EnsureCreatedAsync();
     await scope.ServiceProvider.GetRequiredService<ControlPlaneDbContext>().Database.EnsureCreatedAsync();
+    var scheduler = scope.ServiceProvider.GetRequiredService<IMuleTaskScheduler>();
+    await scheduler.ScheduleAsync<SettlementTask, SettlementRequest>(
+        MuleTaskName.From("payments.settlement.frequent"),
+        new SettlementRequest("MXN", 250),
+        options =>
+        {
+            options.Cron = "*/15 * * * * *";
+            options.CronFormat = MuleCronFormat.IncludeSeconds;
+            options.Lane = "settlements";
+            options.Overlap = MuleOverlapPolicy.Queue;
+        });
 }
 
 app.UseStaticFiles();
@@ -80,12 +107,26 @@ app.MapPost("/sample/enqueue", async (int? count, IMuleClient mule, Cancellation
     var ids = await mule.EnqueueManyAsync(intents, cancellationToken);
     return Results.Accepted(value: new { Count = ids.Count, ActionIds = ids });
 });
+app.MapPost("/sample/scheduling/enqueue", async (IMuleTaskScheduler scheduler, CancellationToken cancellationToken) =>
+{
+    var receipt = await scheduler.EnqueueAsync<SettlementTask, SettlementRequest>(
+        MuleTaskName.From($"payments.settlement.manual.{Ulid.NewUlid()}"),
+        new SettlementRequest("USD", Random.Shared.Next(10, 150)),
+        options =>
+        {
+            options.Lane = "settlements";
+            options.CorrelationId = $"settlement-{Ulid.NewUlid()}";
+        },
+        cancellationToken);
+    return Results.Accepted(value: receipt);
+});
 
 await app.RunAsync();
 
 public sealed class SampleRuntimeDbContext(DbContextOptions<SampleRuntimeDbContext> options) : DbContext(options);
 
 public sealed record CapturePayment(string OrderId, decimal Amount);
+public sealed record SettlementRequest(string Currency, int AccountCount);
 
 public static class SampleActions
 {
@@ -99,5 +140,24 @@ public sealed class PaymentService
         await Task.Delay(Random.Shared.Next(150, 650), cancellationToken);
         if (Random.Shared.Next(0, 20) == 0)
             throw new InvalidOperationException($"The payment gateway rejected {context.Payload.OrderId}.");
+    }
+}
+
+public sealed class SettlementTask(ILogger<SettlementTask> logger) : IMuleTask<SettlementRequest>
+{
+    public static MuleTaskKey Key => MuleTaskKey.From("payments.settlement.v1");
+
+    public async ValueTask ExecuteAsync(
+        MuleTaskContext<SettlementRequest> context,
+        CancellationToken cancellationToken)
+    {
+        await Task.Delay(Random.Shared.Next(180, 520), cancellationToken);
+        if (Random.Shared.Next(0, 10) == 0)
+            throw new InvalidOperationException($"Settlement provider rejected {context.Request.Currency} batch.");
+        logger.LogInformation(
+            "Settled {AccountCount} {Currency} accounts for {TaskName}",
+            context.Request.AccountCount,
+            context.Request.Currency,
+            context.Name);
     }
 }
