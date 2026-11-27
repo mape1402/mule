@@ -265,9 +265,12 @@ public sealed class EntityFrameworkControlPlaneEdgeTests
     }
 
     [Fact]
-    public async Task PersistedObserverIntentionallyDoesNothing()
+    public async Task PersistedObserverSkipsInterceptedEventsAndJournalsExtensionEvents()
     {
-        var observer = new PersistedControlPlaneLifecycleObserver();
+        await using var provider = CreateInMemoryProvider();
+        await EnsureCreatedAsync(provider);
+        var observer = Assert.Single(provider.GetServices<IMuleLifecycleSubscriber>()
+            .OfType<PersistedControlPlaneLifecycleObserver>());
         await observer.OnEventAsync(new MuleLifecycleEvent
         {
             Kind = MuleLifecycleEventKind.ActionCreated,
@@ -275,6 +278,29 @@ public sealed class EntityFrameworkControlPlaneEdgeTests
             ActionKey = ActionKey.From("test.action"),
             OccurredOnUtc = DateTimeOffset.UtcNow
         });
+        Assert.Empty(await provider.GetRequiredService<IControlPlaneJournal>().ReadPendingAsync(10));
+
+        var actionId = Ulid.NewUlid();
+        await observer.OnEventAsync(new MuleLifecycleEvent
+        {
+            Kind = MuleLifecycleEventKind.ActionProgress,
+            ActionId = actionId,
+            ActionKey = ActionKey.From("test.action"),
+            OccurredOnUtc = DateTimeOffset.UtcNow,
+            Payload = new { Percent = 50 }
+        });
+        var forwarded = Assert.Single(await provider.GetRequiredService<IControlPlaneJournal>().ReadPendingAsync(10));
+        Assert.Equal(ControlPlaneEventKind.ActionProgress, forwarded.Kind);
+        Assert.Equal(actionId, forwarded.ActionId);
+        Assert.Throws<ArgumentNullException>(() => observer.OnEventAsync(null));
+
+        var options = Options.Create(new MuleControlPlaneAgentOptions { Identity = Identity() });
+        var signal = new ControlPlaneJournalSignal();
+        Assert.Throws<ArgumentNullException>(() => new PersistedControlPlaneLifecycleObserver(null, signal, options));
+        Assert.Throws<ArgumentNullException>(() => new PersistedControlPlaneLifecycleObserver(
+            provider.GetRequiredService<IControlPlaneJournal>(), null, options));
+        Assert.Throws<InvalidOperationException>(() => new PersistedControlPlaneLifecycleObserver(
+            provider.GetRequiredService<IControlPlaneJournal>(), signal, null));
     }
 
     [Fact]
