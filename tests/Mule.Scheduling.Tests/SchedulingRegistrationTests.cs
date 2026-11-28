@@ -34,6 +34,8 @@ public sealed class SchedulingRegistrationTests
         registrations[1].Configure(provider, statementOptions);
         Assert.Equal("0 3 * * *", statementOptions.Cron);
         Assert.Equal(ExternalScheduleOptions.DefaultTenantId, ((StatementRequest)registrations[1].RequestFactory(provider)).TenantId);
+        Assert.Equal(registrations[0], registrations[0] with { });
+        Assert.Equal(registrations[0].Name, (registrations[0] with { }).Name);
     }
 
     [Fact]
@@ -81,6 +83,17 @@ public sealed class SchedulingRegistrationTests
                 serializer.Serialize(new StatementRequest(ExternalScheduleOptions.DefaultTenantId)), scheduled, actionId),
             provider,
             default);
+
+        var invocation = new MuleTaskInvocation(
+            occurrenceId,
+            MuleTaskName.From("clone"),
+            CleanupTask.Key,
+            null,
+            scheduled,
+            actionId);
+        Assert.Equal(invocation, invocation with { });
+        Assert.Equal(MuleTaskName.From("clone"), invocation.Name);
+        Assert.Equal(CleanupTask.Key, invocation.TaskKey);
 
         Assert.Equal(2, executions.Contexts.Count);
         Assert.Equal(ExternalScheduleOptions.DefaultTenantId, executions.Requests.Single().TenantId);

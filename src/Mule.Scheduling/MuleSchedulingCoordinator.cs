@@ -107,17 +107,26 @@ internal sealed class MuleSchedulingCoordinator
         }
         catch (Exception exception)
         {
-            foreach (var occurrence in occurrences)
-            {
-                await storage.ReleaseOccurrenceAsync(
-                    occurrence.Id,
-                    occurrence.ClaimToken!.Value,
-                    _timeProvider.GetUtcNow().Add(GetRetryDelay()),
-                    exception.ToString(),
-                    _timeProvider.GetUtcNow(),
-                    cancellationToken);
-            }
+            await ReleaseAfterFailureAsync(storage, occurrences, exception, cancellationToken);
             throw;
+        }
+    }
+
+    private async Task ReleaseAfterFailureAsync(
+        IMuleSchedulingStorage storage,
+        IReadOnlyCollection<MuleTaskOccurrence> occurrences,
+        Exception exception,
+        CancellationToken cancellationToken)
+    {
+        foreach (var occurrence in occurrences)
+        {
+            await storage.ReleaseOccurrenceAsync(
+                occurrence.Id,
+                occurrence.ClaimToken!.Value,
+                _timeProvider.GetUtcNow().Add(GetRetryDelay()),
+                exception.ToString(),
+                _timeProvider.GetUtcNow(),
+                cancellationToken);
         }
     }
 

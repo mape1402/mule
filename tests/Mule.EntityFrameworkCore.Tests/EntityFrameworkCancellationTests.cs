@@ -248,6 +248,26 @@ public sealed class EntityFrameworkCancellationTests
         Assert.Equal(MuleCancellationOutcome.NotFound, result.Outcome);
     }
 
+    [Fact]
+    public async Task Claim_Transition_Should_Return_LeaseLost_On_Concurrency_Conflict()
+    {
+        await using var fixture = await ConcurrencyFixture.CreateAsync();
+        var action = CreateAction(DurableActionStatus.Pending);
+        await fixture.AddAsync(action);
+        var now = DateTimeOffset.UtcNow;
+        var claim = await fixture.Storage.LockAsync(action.Id, TimeSpan.FromMinutes(1), now);
+        fixture.Db.ThrowBeforeSave = true;
+
+        var result = await fixture.Storage.CompleteClaimAsync(
+            claim.Id,
+            claim.ConcurrencyToken,
+            now.AddSeconds(1));
+
+        Assert.Equal(MuleActionTransitionOutcome.LeaseLost, result);
+        Assert.Empty(fixture.Db.ChangeTracker.Entries<DurableAction>()
+            .Where(entry => entry.State != EntityState.Unchanged));
+    }
+
     private static DurableAction CreateAction(DurableActionStatus status)
         => new()
         {
