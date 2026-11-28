@@ -135,7 +135,7 @@ internal sealed class FastLaneRedisStorage : IMuleStorage, IMuleExecutionStorage
             .Concat(durableTask.Result)
             .GroupBy(x => x.Id)
             .Select(x => x.First())
-            .OrderBy(x => x.NextAttemptOnUtc ?? x.CreatedOnUtc)
+            .OrderBy(x => x.NextAttemptOnUtc.GetValueOrDefault(x.CreatedOnUtc))
             .ThenBy(x => x.CreatedOnUtc)
             .ThenBy(x => x.Id)
             .Skip(Math.Max(0, offset))
