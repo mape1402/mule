@@ -472,8 +472,8 @@ return 1
         var value = await database.StringGetAsync(GetActionKey(id));
         if (value.HasValue)
         {
-            var current = JsonSerializer.Deserialize<RedisActionEnvelope>((string)value, JsonOptions);
-            lane = NormalizeLane(current?.Lane);
+            var current = DeserializeEnvelope((string)value, id);
+            lane = NormalizeLane(current.Lane);
         }
 
         var result = (RedisValue)await database.ScriptEvaluateAsync(
@@ -493,7 +493,7 @@ return 1
         if (!result.HasValue || result.IsNullOrEmpty)
             return null;
 
-        return JsonSerializer.Deserialize<RedisActionEnvelope>((string)result, JsonOptions)?.ToAction();
+        return DeserializeEnvelope((string)result, id).ToAction();
     }
 
     public async Task<IReadOnlyCollection<DurableAction>> ClaimPendingAsync(
@@ -550,7 +550,8 @@ return 1
                 continue;
 
             var due = FromScore(score);
-            next = next == null || due < next ? due : next;
+            if (!next.HasValue || due < next.Value)
+                next = due;
         }
 
         return next;
@@ -894,6 +895,10 @@ return 1
 
     private static DateTimeOffset FromScore(double score)
         => DateTimeOffset.FromUnixTimeMilliseconds((long)score);
+
+    private static RedisActionEnvelope DeserializeEnvelope(string payload, Ulid id)
+        => JsonSerializer.Deserialize<RedisActionEnvelope>(payload, JsonOptions)
+            ?? throw new InvalidOperationException($"Fast Lane action '{id}' contains an invalid envelope.");
 
     private static string FormatDate(DateTimeOffset value)
         => value.ToUniversalTime().ToString("O");

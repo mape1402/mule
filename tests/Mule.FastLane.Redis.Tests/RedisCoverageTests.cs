@@ -61,6 +61,8 @@ public sealed class RedisCoverageTests
         var leasedCancel = CreateAction("leased-cancel", now.AddSeconds(-8));
         var otherLane = CreateAction("other-lane", now.AddSeconds(-6));
         otherLane.Lane = "Lane-B";
+        var equalDueLane = CreateAction("equal-due-lane", now.AddSeconds(-6));
+        equalDueLane.Lane = "Lane-C";
         var claimComplete = CreateAction("claim-complete", now.AddSeconds(-9));
         var claimFail = CreateAction("claim-fail", now.AddSeconds(-10));
         var claimRetry = CreateAction("claim-retry", now.AddSeconds(-11));
@@ -81,10 +83,11 @@ public sealed class RedisCoverageTests
 
             await buffer.TryAddRangeAsync([
                 retry, future, active, expired, lockOnly, cancel, leasedCancel, otherLane,
-                claimComplete, claimFail, claimRetry, claimDefer
+                equalDueLane, claimComplete, claimFail, claimRetry, claimDefer
             ]);
             Assert.Contains("Lane-A", await buffer.ReadPendingLanesAsync(DateTimeOffset.UtcNow.AddSeconds(1)));
             Assert.Contains("Lane-B", await buffer.ReadPendingLanesAsync(DateTimeOffset.UtcNow.AddSeconds(1)));
+            Assert.Contains("Lane-C", await buffer.ReadPendingLanesAsync(DateTimeOffset.UtcNow.AddSeconds(1)));
             Assert.Contains(
                 await buffer.ReadPendingCandidatesAsync("Lane-A", -1, 20, DateTimeOffset.UtcNow.AddSeconds(1)),
                 x => x.Id == claimComplete.Id);
@@ -188,6 +191,29 @@ public sealed class RedisCoverageTests
             var durableIntents = await buffer.TakeIntentFlushBatchAsync(10);
             Assert.Contains(durableIntents, x => x.Action.Id == completedBeforeIntent.Id && x.Action.Status == DurableActionStatus.Completed);
             Assert.Contains(durableIntents, x => x.Action.Id == failedBeforeIntent.Id && x.Action.Attempts == 3);
+        }
+        finally
+        {
+            await CleanupRedisAsync(prefix);
+        }
+    }
+
+    [RedisFact]
+    public async Task Corrupt_Envelope_Should_Fail_Before_Locking()
+    {
+        var prefix = $"mule-tests:{Guid.NewGuid():N}";
+        await using var connection = await CreateConnectionAsync(prefix);
+        var buffer = new RedisFastLaneBuffer(connection, Options.Create(new FastLaneRedisOptions()));
+        var id = Ulid.NewUlid();
+
+        try
+        {
+            var database = await connection.GetDatabaseAsync();
+            await database.StringSetAsync($"{prefix}:fastlane:action:{id}", "null");
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                buffer.LockAsync(id, TimeSpan.FromMinutes(1), DateTimeOffset.UtcNow));
+            Assert.Contains(id.ToString(), error.Message);
         }
         finally
         {

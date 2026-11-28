@@ -211,6 +211,53 @@ public sealed class RedisCoverageTests : IAsyncLifetime
         connection.Dispose();
 
         multiplexer.Received(1).Dispose();
+
+        var unopened = new RedisMuleConnection(Options.Create(new RedisMuleOptions()), provider);
+        typeof(RedisMuleConnection).GetField("_disposeConnection", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(unopened, true);
+        unopened.Dispose();
+    }
+
+    [RedisFact]
+    public async Task Future_Due_Deferred_Diagnostics_And_Null_Claim_Error_Should_Roundtrip()
+    {
+        using var provider = CreateProvider();
+        using var scope = provider.CreateScope();
+        var storage = (RedisMuleStorage)scope.ServiceProvider.GetRequiredService<IMuleStorage>();
+        var execution = (IMuleExecutionStorage)storage;
+        var now = DateTimeOffset.UtcNow;
+        var future = NewAction();
+        future.NextAttemptOnUtc = now.AddMinutes(2);
+        await storage.AddAsync(future);
+        await storage.SaveChangesAsync();
+
+        var next = await storage.GetNextPendingOnUtcAsync(TimeSpan.FromMinutes(1), now);
+        Assert.Equal(future.NextAttemptOnUtc.Value.ToUnixTimeMilliseconds(), next!.Value.ToUnixTimeMilliseconds());
+        Assert.Equal(
+            now.AddMinutes(3),
+            await storage.GetNextPendingOnUtcAsync(TimeSpan.FromMinutes(1), now.AddMinutes(3)));
+
+        var deferred = NewAction();
+        var failed = NewAction();
+        await storage.AddRangeAsync([deferred, failed]);
+        await storage.SaveChangesAsync();
+        deferred = await storage.LockAsync(deferred.Id, TimeSpan.FromMinutes(1), now);
+        failed = await storage.LockAsync(failed.Id, TimeSpan.FromMinutes(1), now);
+        Assert.Equal(
+            MuleActionTransitionOutcome.Applied,
+            await execution.DeferClaimAsync(
+                deferred.Id,
+                deferred.ConcurrencyToken,
+                now,
+                now.AddMinutes(1),
+                DeferralReason.From("dependency-busy")));
+        Assert.Equal(
+            MuleActionTransitionOutcome.Applied,
+            await execution.FailClaimAsync(failed.Id, failed.ConcurrencyToken, null, now, null));
+
+        var snapshot = await scope.ServiceProvider.GetRequiredService<IMuleDiagnostics>().GetSnapshotAsync();
+        Assert.Equal(1, snapshot.Deferred);
+        Assert.Equal(1, snapshot.Failed);
     }
 
     [Fact]
