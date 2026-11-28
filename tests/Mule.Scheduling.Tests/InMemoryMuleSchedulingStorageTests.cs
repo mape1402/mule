@@ -137,6 +137,48 @@ public sealed class InMemoryMuleSchedulingStorageTests
     }
 
     [Fact]
+    public async Task QueueOverlapDoesNotBlockAnotherNonNullSchedule()
+    {
+        var storage = new InMemoryMuleSchedulingStorage();
+        var first = CreateOccurrence("queue-schedule-a");
+        first.Overlap = MuleOverlapPolicy.Queue;
+        var second = CreateOccurrence("queue-schedule-b");
+        second.Overlap = MuleOverlapPolicy.Queue;
+        await storage.AddOccurrenceAsync(first);
+        await storage.AddOccurrenceAsync(second);
+
+        var claimed = await storage.ClaimPendingOccurrencesAsync(
+            Now, "replica", 10, TimeSpan.FromMinutes(1));
+
+        Assert.Equal(2, claimed.Count);
+    }
+
+    [Fact]
+    public async Task QueueOverlap_Ignores_Older_Terminal_Occurrences()
+    {
+        var storage = new InMemoryMuleSchedulingStorage();
+        var scheduleId = Ulid.NewUlid();
+        var completed = CreateOccurrence("queue-completed");
+        completed.ScheduleId = scheduleId;
+        completed.Overlap = MuleOverlapPolicy.Queue;
+        completed.ScheduledOnUtc = Now.AddMinutes(-1);
+        completed = await storage.AddOccurrenceAsync(completed);
+        await storage.MarkOccurrenceCompletedAsync(completed.Id, Now);
+        var pending = CreateOccurrence("queue-after-completed");
+        pending.ScheduleId = scheduleId;
+        pending.Overlap = MuleOverlapPolicy.Queue;
+        await storage.AddOccurrenceAsync(pending);
+
+        var claimed = Assert.Single(await storage.ClaimPendingOccurrencesAsync(
+            Now,
+            "replica",
+            10,
+            TimeSpan.FromMinutes(1)));
+
+        Assert.Equal(pending.Id, claimed.Id);
+    }
+
+    [Fact]
     public async Task CompletionWinsTheMaterializationRace()
     {
         var storage = new InMemoryMuleSchedulingStorage();

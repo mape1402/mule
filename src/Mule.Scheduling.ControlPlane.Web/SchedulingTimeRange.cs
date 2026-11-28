@@ -16,6 +16,7 @@ internal static class SchedulingTimeRange
 
     internal static DateTimeOffset GetSinceUtc(int days, int? hours, TimeProvider timeProvider)
     {
+        ArgumentNullException.ThrowIfNull(timeProvider);
         var now = timeProvider.GetUtcNow();
         return NormalizeHours(hours) is { } normalizedHours
             ? now.AddHours(-normalizedHours)

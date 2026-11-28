@@ -9,7 +9,9 @@ using Microsoft.Extensions.Options;
 using Mule.Diagnostics;
 using Mule.EntityFrameworkCore;
 using Mule.EntityFrameworkCore.Internal;
+using Mule.Lifecycle;
 using System.Reflection;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 #pragma warning disable EF1001
 #pragma warning disable EF1002
@@ -473,6 +475,49 @@ public sealed class EntityFrameworkStorageCoverageTests
     }
 
     [Fact]
+    public async Task Client_Fallback_Helper_Should_Cover_Server_Fallback_And_Propagation()
+    {
+        Assert.Equal(1, await EntityFrameworkMuleStorage<TestDbContext>.ExecuteWithClientFallbackAsync(
+            () => Task.FromResult(1),
+            () => Task.FromResult(2)));
+        Assert.Equal(2, await EntityFrameworkMuleStorage<TestDbContext>.ExecuteWithClientFallbackAsync<int>(
+            () => Task.FromException<int>(new InvalidOperationException("translate")),
+            () => Task.FromResult(2)));
+        await Assert.ThrowsAsync<IOException>(() =>
+            EntityFrameworkMuleStorage<TestDbContext>.ExecuteWithClientFallbackAsync<int>(
+                () => Task.FromException<int>(new IOException("provider")),
+                () => Task.FromResult(2)));
+    }
+
+    [Fact]
+    public async Task Diagnostics_Should_Classify_Past_Future_And_Unscheduled_Pending_Work()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var builder = new DbContextOptionsBuilder<TestDbContext>().UseSqlite(connection);
+        builder.UseMuleModel();
+        var factory = new InlineFactory(builder.Options);
+        await using (var db = factory.CreateDbContext())
+        {
+            await db.Database.EnsureCreatedAsync();
+            var now = DateTimeOffset.UtcNow;
+            db.AddRange(
+                CreateAction("ready-unscheduled", now),
+                CreateAction("ready-past", now, nextAttemptOnUtc: now.AddMinutes(-1)),
+                CreateAction("future-diagnostic", now, nextAttemptOnUtc: now.AddMinutes(1)));
+            await db.SaveChangesAsync();
+        }
+
+        await using var diagnostics = new EntityFrameworkMuleDiagnostics<TestDbContext>(
+            factory,
+            Options.Create(new MuleSettings()),
+            new MuleRuntimeMetrics());
+        var snapshot = await diagnostics.GetSnapshotAsync();
+        Assert.Equal(3, snapshot.Pending);
+        Assert.Equal(2, snapshot.Ready);
+    }
+
+    [Fact]
     public void ServiceRegistration_And_OptionsExtension_Should_Cover_Null_And_Resolution_Paths()
     {
         Assert.Throws<ArgumentNullException>(() => EntityFrameworkMuleServiceCollectionExtensions.UseEntityFrameworkMule(null, _ => { }));
@@ -520,6 +565,61 @@ public sealed class EntityFrameworkStorageCoverageTests
             typeof(DbContextOptions<TestDbContext>));
         var resolvedByType = resolveOptions.Invoke(null, [implementationTypeDescriptor, provider]);
         Assert.IsType<DbContextOptions<TestDbContext>>(resolvedByType);
+
+        var emptyDescriptor = (ServiceDescriptor)System.Runtime.CompilerServices.RuntimeHelpers
+            .GetUninitializedObject(typeof(ServiceDescriptor));
+        var resolutionError = Assert.Throws<TargetInvocationException>(() =>
+            resolveOptions.Invoke(null, [emptyDescriptor, provider]));
+        Assert.IsType<InvalidOperationException>(resolutionError.InnerException);
+
+        var interceptorServices = new ServiceCollection();
+        interceptorServices.AddDbContext<TestDbContext>(options => options.UseSqlite("Data Source=:memory:"));
+        interceptorServices.AddSingleton<IMuleEntityFrameworkInterceptor, TestMuleInterceptor>();
+        interceptorServices.AddMule(mule => mule.UseEntityFrameworkCore<TestDbContext>());
+        using var interceptorProvider = interceptorServices.BuildServiceProvider();
+        Assert.NotNull(interceptorProvider.GetRequiredService<DbContextOptions<TestDbContext>>());
+
+        var configuredBuilder = new DbContextOptionsBuilder<TestDbContext>()
+            .UseSqlite("Data Source=:memory:");
+        configuredBuilder.UseMuleModel(options => options.ConfigureLifecycleJournal(entity =>
+            entity.Property(x => x.ApplicationVersion).HasMaxLength(64)));
+        using var configuredContext = new TestDbContext(configuredBuilder.Options);
+        Assert.Equal(64, configuredContext.Model.FindEntityType(typeof(MuleLifecycleJournalEntry))
+            .FindProperty(nameof(MuleLifecycleJournalEntry.ApplicationVersion))!.GetMaxLength());
+
+        var journalEntry = new MuleLifecycleJournalEntry
+        {
+            EventId = Ulid.NewUlid(),
+            Sequence = 42,
+            ServiceId = "orders-api",
+            Environment = "tests",
+            InstanceId = "replica-a",
+            ApplicationVersion = "4.0.0",
+            Kind = MuleLifecycleEventKind.ActionCreated,
+            PayloadType = typeof(string).AssemblyQualifiedName!,
+            ActionId = Ulid.NewUlid(),
+            ActionKey = "orders.capture.v1",
+            Lane = "critical",
+            CorrelationId = "correlation-42",
+            OccurredOnUtc = DateTimeOffset.UtcNow,
+            Payload = [1, 2, 3],
+            Metadata = "{}"
+        };
+        Assert.Equal(42, journalEntry.Sequence);
+        Assert.Equal("orders-api", journalEntry.ServiceId);
+        Assert.Equal("tests", journalEntry.Environment);
+        Assert.Equal("replica-a", journalEntry.InstanceId);
+        Assert.Equal("4.0.0", journalEntry.ApplicationVersion);
+        Assert.Equal(MuleLifecycleEventKind.ActionCreated, journalEntry.Kind);
+        Assert.Contains("String", journalEntry.PayloadType);
+        Assert.NotEqual(Ulid.Empty, journalEntry.EventId);
+        Assert.NotEqual(Ulid.Empty, journalEntry.ActionId);
+        Assert.Equal("orders.capture.v1", journalEntry.ActionKey);
+        Assert.Equal("critical", journalEntry.Lane);
+        Assert.Equal("correlation-42", journalEntry.CorrelationId);
+        Assert.NotEqual(default, journalEntry.OccurredOnUtc);
+        Assert.Equal([1, 2, 3], journalEntry.Payload);
+        Assert.Equal("{}", journalEntry.Metadata);
     }
 
     [Fact]
@@ -648,6 +748,10 @@ public sealed class EntityFrameworkStorageCoverageTests
 
         public TestDbContext CreateDbContext()
             => new(_options);
+    }
+
+    private sealed class TestMuleInterceptor : SaveChangesInterceptor, IMuleEntityFrameworkInterceptor
+    {
     }
 
     private sealed class FixedFactory<TDbContext> : IMuleDbContextFactory<TDbContext>

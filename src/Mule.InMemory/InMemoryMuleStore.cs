@@ -271,7 +271,8 @@ internal sealed class InMemoryMuleStore
 
     public IReadOnlyCollection<DurableAction> ClaimPending(string lane, int batchSize, TimeSpan lockTimeout, DateTimeOffset now)
     {
-        lock (_gate)
+        Monitor.Enter(_gate);
+        try
         {
             var lockExpiration = now.Subtract(lockTimeout);
             var actions = _actions
@@ -290,15 +291,18 @@ internal sealed class InMemoryMuleStore
                 action.ConcurrencyToken = Ulid.NewUlid();
             }
 
-            return actions
-                .Select(Clone)
-                .ToArray();
+            return Array.ConvertAll(actions, Clone);
+        }
+        finally
+        {
+            Monitor.Exit(_gate);
         }
     }
 
     public IReadOnlyCollection<string> ReadPendingLanes(TimeSpan lockTimeout, DateTimeOffset now)
     {
-        lock (_gate)
+        Monitor.Enter(_gate);
+        try
         {
             var lockExpiration = now.Subtract(lockTimeout);
             return _actions
@@ -306,6 +310,10 @@ internal sealed class InMemoryMuleStore
                 .Select(x => x.Lane)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
+        }
+        finally
+        {
+            Monitor.Exit(_gate);
         }
     }
 
@@ -340,18 +348,25 @@ internal sealed class InMemoryMuleStore
         TimeSpan lockTimeout,
         DateTimeOffset now)
     {
-        lock (_gate)
+        Monitor.Enter(_gate);
+        try
         {
             var lockExpiration = now.Subtract(lockTimeout);
-            return _actions
+            var candidates = _actions
                 .Where(x => IsLane(x, lane) && CanLock(x, lockExpiration, now))
                 .OrderBy(x => x.NextAttemptOnUtc ?? x.CreatedOnUtc)
                 .ThenBy(x => x.CreatedOnUtc)
                 .ThenBy(x => x.Id)
                 .Skip(Math.Max(0, offset))
                 .Take(Math.Max(1, batchSize))
-                .Select(Clone)
                 .ToArray();
+            for (var index = 0; index < candidates.Length; index++)
+                candidates[index] = Clone(candidates[index]);
+            return candidates;
+        }
+        finally
+        {
+            Monitor.Exit(_gate);
         }
     }
 
@@ -588,7 +603,8 @@ internal sealed class InMemoryMuleStore
 
     public MuleDiagnosticsSnapshot GetSnapshot(TimeSpan lockTimeout, MuleRuntimeMetricsSnapshot runtime)
     {
-        lock (_gate)
+        Monitor.Enter(_gate);
+        try
         {
             var now = DateTimeOffset.UtcNow;
             var lockExpiration = now.Subtract(lockTimeout);
@@ -603,13 +619,14 @@ internal sealed class InMemoryMuleStore
                 .OrderBy(x => x.LockedOnUtc)
                 .Select(x => x.LockedOnUtc)
                 .FirstOrDefault();
+            var backlog = _actions.Where(IsBacklog).ToArray();
 
             return new MuleDiagnosticsSnapshot
             {
                 Pending = _actions.Count(x => x.Status == DurableActionStatus.Pending),
                 Ready = _actions.Count(x =>
                     x.Status == DurableActionStatus.Pending &&
-                    (x.NextAttemptOnUtc == null || x.NextAttemptOnUtc <= now)),
+                    x.NextAttemptOnUtc.GetValueOrDefault(DateTimeOffset.MinValue) <= now),
                 Deferred = _actions.Count(x =>
                     x.Status == DurableActionStatus.Pending &&
                     x.PendingReason == DurableActionPendingReason.Deferred),
@@ -644,12 +661,10 @@ internal sealed class InMemoryMuleStore
                 AverageEnqueueToExecutionLatency = AverageDuration(_actions.Where(x => x.StartedOnUtc != null), x => x.StartedOnUtc.Value - x.CreatedOnUtc),
                 AverageExecutionLatency = AverageDuration(_actions.Where(x => x.StartedOnUtc != null && x.CompletedOnUtc != null), x => x.CompletedOnUtc.Value - x.StartedOnUtc.Value),
                 AverageEnqueueToTerminalLatency = AverageDuration(_actions.Where(x => x.TerminalOnUtc != null), x => x.TerminalOnUtc.Value - x.CreatedOnUtc),
-                BacklogByLane = _actions
-                    .Where(IsBacklog)
+                BacklogByLane = backlog
                     .GroupBy(x => NormalizeLane(x.Lane))
                     .ToDictionary(x => x.Key, x => x.Count(), StringComparer.OrdinalIgnoreCase),
-                BacklogByActionKey = _actions
-                    .Where(IsBacklog)
+                BacklogByActionKey = backlog
                     .GroupBy(x => x.Key)
                     .ToDictionary(x => x.Key, x => x.Count()),
                 FailuresByActionKey = _actions
@@ -673,6 +688,10 @@ internal sealed class InMemoryMuleStore
                 ExecutionKeyContentionByLane = runtime.ExecutionKeyContentionByLane,
                 OldestWaitingExecutionAgeByLane = runtime.OldestWaitingExecutionAgeByLane
             };
+        }
+        finally
+        {
+            Monitor.Exit(_gate);
         }
     }
 
@@ -805,8 +824,13 @@ internal sealed class InMemoryMuleStore
     {
         if (_actions.Any(x => x.Id == action.Id))
             return false;
-        if (!string.IsNullOrWhiteSpace(action.DeduplicationKey)
-            && _actions.Any(x => x.Key == action.Key && x.DeduplicationKey == action.DeduplicationKey))
+        if (string.IsNullOrWhiteSpace(action.DeduplicationKey))
+        {
+            _actions.Add(Clone(action));
+            return true;
+        }
+
+        if (_actions.Any(x => x.Key == action.Key && x.DeduplicationKey == action.DeduplicationKey))
             return false;
 
         _actions.Add(Clone(action));

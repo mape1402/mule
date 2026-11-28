@@ -92,7 +92,7 @@ internal class EntityFrameworkMuleDiagnostics<TDbContext> : IMuleDiagnostics, ID
         return new MuleDiagnosticsSnapshot
         {
             Pending = await actions.CountAsync(x => x.Status == DurableActionStatus.Pending, cancellationToken),
-            Ready = pendingActions.Count(x => x.NextAttemptOnUtc == null || x.NextAttemptOnUtc <= now),
+            Ready = pendingActions.Count(x => x.NextAttemptOnUtc.GetValueOrDefault(DateTimeOffset.MinValue) <= now),
             Deferred = pendingActions.Count(x => x.PendingReason == DurableActionPendingReason.Deferred),
             Locked = await actions.CountAsync(x => x.Status == DurableActionStatus.Locked, cancellationToken),
             Completed = await actions.CountAsync(x => x.Status == DurableActionStatus.Completed, cancellationToken),
