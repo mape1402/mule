@@ -9,6 +9,7 @@
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" Version="0.14.0" />
     <ProjectReference Include="..\..\src\Mule.CrowCast\Mule.CrowCast.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ExecutionPlans\Mule.ExecutionPlans.csproj" />
     <ProjectReference Include="..\..\src\Mule.InMemory\Mule.InMemory.csproj" />
     <ProjectReference Include="..\..\src\Mule.Scheduling\Mule.Scheduling.csproj" />
   </ItemGroup>
