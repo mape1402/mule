@@ -43,6 +43,21 @@ public sealed class EntityFrameworkReplayConflictTests
     }
 
     [Fact]
+    public async Task Schedule_Should_Return_NotFound_When_Source_Disappears_During_Conflict()
+    {
+        using var host = CreateHost(ConflictMode.ScheduleSourceDeleted, out var path);
+        var source = await SeedSourceAsync(host);
+        var now = DateTimeOffset.UtcNow;
+        using var scope = host.Services.CreateScope();
+        var storage = scope.ServiceProvider.GetRequiredService<IMuleReplayStorage>();
+
+        var result = await storage.ScheduleAsync(source.Id, Request(now), now);
+
+        Assert.Equal(MuleReplayOutcome.NotFound, result.Outcome);
+        TryDelete(path);
+    }
+
+    [Fact]
     public async Task Materialize_Should_Reconcile_Action_And_Replay_Conflicts()
     {
         using var host = CreateHost(ConflictMode.Materialize, out var path);
@@ -191,6 +206,7 @@ public sealed class EntityFrameworkReplayConflictTests
         ScheduleRequest,
         ScheduleBranch,
         ScheduleFailure,
+        ScheduleSourceDeleted,
         Materialize,
         MaterializeActionFailure,
         MaterializeReplayFailure,
@@ -233,6 +249,16 @@ public sealed class EntityFrameworkReplayConflictTests
             {
                 if (_mode == ConflictMode.ScheduleFailure)
                     throw new DbUpdateException("planned schedule failure");
+                if (_mode == ConflictMode.ScheduleSourceDeleted)
+                {
+                    await SaveCompetingAsync(async db =>
+                    {
+                        var source = await db.Set<DurableAction>()
+                            .SingleAsync(x => x.Id == addedReplay.SourceActionId, cancellationToken);
+                        db.Remove(source);
+                    }, cancellationToken);
+                    throw new DbUpdateException("source disappeared");
+                }
                 if (_mode is ConflictMode.ScheduleRequest or ConflictMode.ScheduleBranch)
                 {
                     var competing = Clone(addedReplay);

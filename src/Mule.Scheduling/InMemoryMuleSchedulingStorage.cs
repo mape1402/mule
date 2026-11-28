@@ -216,12 +216,12 @@ internal sealed class InMemoryMuleSchedulingStorage : IMuleSchedulingStorage
                 if (candidate.ScheduleId == null || candidate.Overlap == MuleOverlapPolicy.Allow)
                     return true;
 
-                return !_occurrences.Values.Any(other =>
-                    other.Id != candidate.Id
-                    && other.ScheduleId == candidate.ScheduleId
-                    && MuleSchedulingEligibility.IsActive(other.Status)
-                    && (other.ScheduledOnUtc < candidate.ScheduledOnUtc
-                        || other.ScheduledOnUtc == candidate.ScheduledOnUtc && other.Id.CompareTo(candidate.Id) < 0));
+                var scheduleId = candidate.ScheduleId.Value;
+                var first = _occurrences.Values
+                    .Where(other => other.ScheduleId.HasValue && other.ScheduleId.Value == scheduleId)
+                    .Where(other => MuleSchedulingEligibility.IsActive(other.Status))
+                    .MinBy(other => (other.ScheduledOnUtc, other.Id));
+                return first!.Id == candidate.Id;
             }
         }
     }

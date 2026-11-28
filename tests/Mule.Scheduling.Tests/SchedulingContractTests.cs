@@ -109,6 +109,28 @@ public sealed class SchedulingContractTests
         Assert.Equal("0 2 * * *", attribute.Cron);
         Assert.True(attribute.Enabled);
         Assert.Equal(MuleSettings.DefaultLane, attribute.Lane);
+
+        var enqueueContext = new MuleTaskEnqueueFilterContext(
+            MuleTaskKey.From("tests.enqueue-context.v1"),
+            MuleTaskName.From("enqueue-context"),
+            enqueue);
+        var scheduleContext = new MuleTaskScheduleFilterContext(
+            MuleTaskKey.From("tests.schedule-context.v1"),
+            MuleTaskName.From("schedule-context"),
+            schedule);
+        Assert.Equal(enqueueContext, enqueueContext with { });
+        Assert.Equal(scheduleContext, scheduleContext with { });
+
+        var schedulingEvent = new MuleSchedulingEvent(
+            MuleSchedulingEventKind.ScheduleChanged,
+            DateTimeOffset.UtcNow,
+            ScheduleName: MuleTaskName.From("event"));
+        Assert.Equal(schedulingEvent, schedulingEvent with { });
+        Assert.Equal(schedulingEvent.OccurredOnUtc, (schedulingEvent with { }).OccurredOnUtc);
+        Assert.Equal(enqueueContext.TaskKey, enqueueContext.TaskKey);
+        Assert.Equal(enqueueContext.Name, enqueueContext.Name);
+        Assert.Equal(scheduleContext.TaskKey, scheduleContext.TaskKey);
+        Assert.Equal(scheduleContext.Name, scheduleContext.Name);
     }
 
     private sealed record StatementRequest(Guid TenantId);

@@ -278,6 +278,36 @@ public sealed partial class MuleSchedulingControlPlaneWebTests
     }
 
     [Fact]
+    public async Task Dashboard_Excludes_Activity_Outside_The_Selected_Window()
+    {
+        var query = new WindowQueryService(
+        [
+            OccurrenceSummary(Now.AddHours(-2)),
+            OccurrenceSummary(Now.AddHours(1))
+        ]);
+        var model = new Mule.Scheduling.ControlPlane.Web.Areas.MuleSchedulingControlPlane.Pages.Dashboard.IndexModel(
+            query,
+            Options.Create(new Mule.ControlPlane.Web.MuleControlPlaneWebOptions()),
+            new FixedTimeProvider());
+
+        var result = Assert.IsType<Microsoft.AspNetCore.Mvc.JsonResult>(
+            await model.OnGetSnapshotAsync(hours: 1));
+        var json = JsonSerializer.SerializeToElement(result.Value, Json);
+
+        Assert.Equal(0, json.GetProperty("activity").EnumerateArray()
+            .Sum(point => point.GetProperty("scheduled").GetInt32()));
+    }
+
+    [Fact]
+    public void Scheduling_Time_Range_Preserves_Legacy_Overload()
+    {
+        var time = new FixedTimeProvider();
+        Assert.Equal(Now.AddDays(-1), SchedulingTimeRange.GetSinceUtc(1, time));
+        Assert.Equal(Now.AddHours(-3), SchedulingTimeRange.GetSinceUtc(30, 3, time));
+        Assert.Throws<ArgumentNullException>(() => SchedulingTimeRange.GetSinceUtc(1, null));
+    }
+
+    [Fact]
     public async Task EmptyRoutePrefixUsesTheSchedulingDefault()
     {
         await using var application = await CreateApplicationAsync(routePrefix: " ");
@@ -411,6 +441,56 @@ public sealed partial class MuleSchedulingControlPlaneWebTests
         ApplicationVersion = "3.1.0",
         Capabilities = [MuleSchedulingControlPlaneContracts.Capability]
     };
+
+    private static MuleSchedulingOccurrenceSummary OccurrenceSummary(DateTimeOffset scheduledOnUtc)
+        => new(
+            ServiceId.From("orders"),
+            EnvironmentId.From("test"),
+            InstanceId.From("orders-1"),
+            new MuleSchedulingOccurrencePayload(
+                Ulid.NewUlid().ToString(),
+                null,
+                $"window:{scheduledOnUtc.UtcTicks}",
+                "billing.invoice.v1",
+                MuleTaskOccurrenceSource.Enqueue,
+                MuleTaskOccurrenceStatus.Pending,
+                scheduledOnUtc,
+                scheduledOnUtc,
+                MuleSettings.DefaultLane,
+                null,
+                null,
+                0,
+                null,
+                scheduledOnUtc,
+                scheduledOnUtc,
+                null));
+
+    private sealed class WindowQueryService(
+        IReadOnlyCollection<MuleSchedulingOccurrenceSummary> occurrences)
+        : IMuleSchedulingControlPlaneQueryService
+    {
+        public ValueTask<IReadOnlyCollection<MuleSchedulingScheduleSummary>> GetSchedulesAsync(
+            ServiceId? serviceId = null,
+            EnvironmentId? environment = null,
+            string search = null,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<IReadOnlyCollection<MuleSchedulingScheduleSummary>>([]);
+
+        public ValueTask<IReadOnlyCollection<MuleSchedulingOccurrenceSummary>> GetOccurrencesAsync(
+            DateTimeOffset sinceUtc,
+            ServiceId? serviceId = null,
+            EnvironmentId? environment = null,
+            string search = null,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(occurrences);
+
+        public ValueTask<MuleSchedulingDashboardSnapshot> GetDashboardAsync(
+            DateTimeOffset sinceUtc,
+            ServiceId? serviceId = null,
+            EnvironmentId? environment = null,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(new MuleSchedulingDashboardSnapshot(0, 0, 0, 0, 0, 0));
+    }
 
     private sealed class FixedTimeProvider : TimeProvider
     {

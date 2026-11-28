@@ -270,6 +270,7 @@ public sealed class InMemoryStorageCoverageTests
         Assert.Contains(candidates, x => x.Id == dueWithDate.Id);
         Assert.Contains(candidates, x => x.Id == expired.Id);
         Assert.DoesNotContain(candidates, x => x.Id == future.Id);
+        Assert.Empty(store.ReadPendingCandidates("missing", 0, 10, TimeSpan.FromMinutes(1), now));
         Assert.Null(store.FindAction(Ulid.NewUlid()));
         Assert.Equal(due.Id, store.FindAction(due.Id).Id);
 
@@ -333,6 +334,84 @@ public sealed class InMemoryStorageCoverageTests
             new MuleActionStateProjection(replacement, replacement.ConcurrencyToken)]));
         await storage.MarkCompletedAsync(expired.Id, now);
         await storage.MarkFailedAsync(future.Id, "legacy", now, null);
+    }
+
+    [Fact]
+    public void Store_Should_Cover_Diagnostic_Deduplication_Replay_And_Lock_Exception_Branches()
+    {
+        var store = new InMemoryMuleStore();
+        var now = DateTimeOffset.UtcNow;
+        var withoutDeduplication = CreateAction("without-dedupe", now);
+        withoutDeduplication.DeduplicationKey = " ";
+        var due = CreateAction("diagnostic-due", now, nextAttemptOnUtc: now.AddSeconds(-1));
+        var future = CreateAction("diagnostic-future", now, nextAttemptOnUtc: now.AddMinutes(1));
+
+        Assert.True(store.Add(withoutDeduplication));
+        Assert.True(store.Add(due));
+        Assert.True(store.Add(future));
+        var completed = CreateAction(
+            "diagnostic-completed",
+            now.AddSeconds(-2),
+            DurableActionStatus.Completed,
+            completedOnUtc: now.AddSeconds(-1));
+        Assert.True(store.Add(completed));
+        Assert.False(store.Add(CreateAction("diagnostic-future", now)));
+        Assert.Equal(2, store.GetSnapshot(
+            TimeSpan.FromMinutes(1),
+            new MuleRuntimeMetrics().GetSnapshot(now)).Ready);
+
+        var replays = (List<MuleReplay>)typeof(InMemoryMuleStore)
+            .GetField("_replays", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(store)!;
+        replays.Add(new MuleReplay
+        {
+            RequestId = Ulid.NewUlid(),
+            SourceActionId = due.Id,
+            ReplayRootActionId = due.Id,
+            ReplayActionId = Ulid.NewUlid(),
+            BranchId = Ulid.NewUlid(),
+            ActionKey = due.Key,
+            Lane = due.Lane,
+            Status = MuleReplayStatus.Scheduled
+        });
+        var hasActiveReplay = typeof(InMemoryMuleStore)
+            .GetMethod("HasActiveReplay", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Assert.True((bool)hasActiveReplay.Invoke(store, [due.Id])!);
+        Assert.False((bool)hasActiveReplay.Invoke(store, [Ulid.NewUlid()])!);
+
+        var addWithoutLock = typeof(InMemoryMuleStore)
+            .GetMethod("AddWithoutLock", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var blank = CreateAction("blank-private", now);
+        blank.DeduplicationKey = " ";
+        Assert.True((bool)addWithoutLock.Invoke(store, [blank])!);
+        var unique = CreateAction("unique-private", now);
+        Assert.True((bool)addWithoutLock.Invoke(store, [unique])!);
+        var otherKey = CreateAction("different-key-private", now);
+        otherKey.Key = ActionKey.From("tests.inmemory.different");
+        Assert.True((bool)addWithoutLock.Invoke(store, [otherKey])!);
+        var duplicate = CreateAction("unique-private", now);
+        Assert.False((bool)addWithoutLock.Invoke(store, [duplicate])!);
+
+        var runtimeHeavy = new MuleRuntimeMetrics();
+        runtimeHeavy.RecordCompleted("Lane-A", Key, now);
+        runtimeHeavy.RecordCompleted("Lane-A", Key, now);
+        Assert.Equal(2, new InMemoryMuleStore().GetSnapshot(
+            TimeSpan.FromMinutes(1), runtimeHeavy.GetSnapshot(now)).ThroughputPerMinute);
+        Assert.Equal(1, store.GetSnapshot(
+            TimeSpan.FromMinutes(1), new MuleRuntimeMetrics().GetSnapshot(now)).ThroughputPerMinute);
+
+        var actions = (List<DurableAction>)typeof(InMemoryMuleStore)
+            .GetField("_actions", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(store)!;
+        actions.Add(null!);
+        Assert.Throws<NullReferenceException>(() =>
+            store.ClaimPending("Lane-A", 10, TimeSpan.FromMinutes(1), now));
+        Assert.Throws<NullReferenceException>(() =>
+            store.ReadPendingCandidates("Lane-A", 0, 10, TimeSpan.FromMinutes(1), now));
+        Assert.Throws<NullReferenceException>(() => store.GetSnapshot(
+            TimeSpan.FromMinutes(1),
+            new MuleRuntimeMetrics().GetSnapshot(now)));
+        actions.Remove(null!);
     }
 
     private static DurableAction CreateAction(

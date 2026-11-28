@@ -357,10 +357,8 @@ internal partial class EntityFrameworkMuleStorage<TDbContext> :
         var result = new List<MuleCleanupPartition>(partitions.Length);
         foreach (var partition in partitions)
         {
-            DateTimeOffset? oldest;
-            try
-            {
-                oldest = await Actions
+            var oldest = await ExecuteWithClientFallbackAsync(
+                () => Actions
                     .AsNoTracking()
                     .Where(x =>
                         x.Lane == partition.Lane &&
@@ -368,17 +366,16 @@ internal partial class EntityFrameworkMuleStorage<TDbContext> :
                         (x.TerminalOnUtc != null || x.CompletedOnUtc != null || x.CancelledOnUtc != null))
                     .OrderBy(x => x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc)
                     .Select(x => x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc)
-                    .FirstAsync(cancellationToken);
-            }
-            catch (Exception exception) when (ShouldFallbackToClientFiltering(exception))
-            {
-                var dates = await Actions
-                    .AsNoTracking()
-                    .Where(x => x.Lane == partition.Lane && x.Status == partition.Status)
-                    .Select(x => x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc)
-                    .ToArrayAsync(cancellationToken);
-                oldest = dates.Where(x => x != null).Min();
-            }
+                    .FirstAsync(cancellationToken),
+                async () =>
+                {
+                    var dates = await Actions
+                        .AsNoTracking()
+                        .Where(x => x.Lane == partition.Lane && x.Status == partition.Status)
+                        .Select(x => x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc)
+                        .ToArrayAsync(cancellationToken);
+                    return dates.Where(x => x != null).Min();
+                });
             result.Add(new MuleCleanupPartition(partition.Lane, partition.Status, oldest.Value));
         }
 
@@ -407,40 +404,37 @@ internal partial class EntityFrameworkMuleStorage<TDbContext> :
                 replay.SourceActionId == action.Id && replay.Status == MuleReplayStatus.Scheduled));
         }
 
-        DurableAction[] actions;
-        try
-        {
-            actions = await query
+        var actions = await ExecuteWithClientFallbackAsync(
+            () => query
                 .OrderBy(x => x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc)
                 .ThenBy(x => x.Id)
                 .Take(Math.Max(1, request.BatchSize))
-                .ToArrayAsync(cancellationToken);
-        }
-        catch (Exception exception) when (ShouldFallbackToClientFiltering(exception))
-        {
-            var candidates = await Actions
-                .Where(x => x.Lane == lane && x.Status == request.Status)
-                .ToArrayAsync(cancellationToken);
-            HashSet<Ulid> activeReplaySources = null;
-            if (request.Status == DurableActionStatus.Failed)
+                .ToArrayAsync(cancellationToken),
+            async () =>
             {
-                activeReplaySources = (await Replays
-                        .AsNoTracking()
-                        .Where(x => x.Status == MuleReplayStatus.Scheduled)
-                        .Select(x => x.SourceActionId)
-                        .ToArrayAsync(cancellationToken))
-                    .ToHashSet();
-            }
+                var candidates = await Actions
+                    .Where(x => x.Lane == lane && x.Status == request.Status)
+                    .ToArrayAsync(cancellationToken);
+                HashSet<Ulid> activeReplaySources = null;
+                if (request.Status == DurableActionStatus.Failed)
+                {
+                    activeReplaySources = (await Replays
+                            .AsNoTracking()
+                            .Where(x => x.Status == MuleReplayStatus.Scheduled)
+                            .Select(x => x.SourceActionId)
+                            .ToArrayAsync(cancellationToken))
+                        .ToHashSet();
+                }
 
-            actions = candidates
-                .Where(x =>
-                    (x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc) <= request.OlderThanUtc &&
-                    (activeReplaySources == null || !activeReplaySources.Contains(x.Id)))
-                .OrderBy(x => x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc)
-                .ThenBy(x => x.Id)
-                .Take(Math.Max(1, request.BatchSize))
-                .ToArray();
-        }
+                return candidates
+                    .Where(x =>
+                        (x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc) <= request.OlderThanUtc &&
+                        (activeReplaySources == null || !activeReplaySources.Contains(x.Id)))
+                    .OrderBy(x => x.TerminalOnUtc ?? x.CompletedOnUtc ?? x.CancelledOnUtc)
+                    .ThenBy(x => x.Id)
+                    .Take(Math.Max(1, request.BatchSize))
+                    .ToArray();
+            });
         if (actions.Length == 0)
             return 0;
 
@@ -519,7 +513,7 @@ internal partial class EntityFrameworkMuleStorage<TDbContext> :
                 .ToListAsync(cancellationToken);
             return candidates
                 .Where(x => CanLock(x.Status, x.LockedOnUtc, x.NextAttemptOnUtc, lockExpiration, now))
-                .OrderBy(x => x.NextAttemptOnUtc ?? x.CreatedOnUtc)
+                .OrderBy(x => x.NextAttemptOnUtc.GetValueOrDefault(x.CreatedOnUtc))
                 .ThenBy(x => x.CreatedOnUtc)
                 .ThenBy(x => x.Id)
                 .Skip(Math.Max(0, offset))
@@ -799,7 +793,7 @@ internal partial class EntityFrameworkMuleStorage<TDbContext> :
                 .ToListAsync(cancellationToken);
 
             return candidates
-                .Where(x => x.CompletedOnUtc <= olderThanUtc)
+                .Where(x => x.CompletedOnUtc.Value <= olderThanUtc)
                 .OrderBy(x => x.CompletedOnUtc)
                 .ThenBy(x => x.CreatedOnUtc)
                 .Select(x => x.Id)
@@ -859,6 +853,20 @@ internal partial class EntityFrameworkMuleStorage<TDbContext> :
 
     private static bool ShouldFallbackToClientFiltering(Exception exception)
         => exception is InvalidOperationException or NotSupportedException;
+
+    internal static async Task<T> ExecuteWithClientFallbackAsync<T>(
+        Func<Task<T>> serverQuery,
+        Func<Task<T>> clientQuery)
+    {
+        try
+        {
+            return await serverQuery();
+        }
+        catch (Exception exception) when (ShouldFallbackToClientFiltering(exception))
+        {
+            return await clientQuery();
+        }
+    }
 
     private static bool CanLock(
         DurableActionStatus status,
