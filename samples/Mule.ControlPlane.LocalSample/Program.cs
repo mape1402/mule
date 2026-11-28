@@ -6,6 +6,8 @@ using Mule.ControlPlane.Agent;
 using Mule.ControlPlane.Server;
 using Mule.ControlPlane.Storage.EntityFrameworkCore;
 using Mule.EntityFrameworkCore;
+using Mule.ExecutionPlans;
+using Mule.ExecutionPlans.ControlPlane;
 using Mule.Governance.ControlPlane;
 using Mule.MultiTenancy;
 using Mule.Results;
@@ -35,6 +37,7 @@ builder.Services.AddMuleControlPlane(controlPlane => controlPlane
     .UseMuleRecoveryWorkbench()
     .UseMuleScheduling()
     .UseMuleResults()
+    .UseMuleExecutionPlans()
     .UseWeb(options =>
     {
         options.ApplicationName = "Mule Local Operations";
@@ -44,7 +47,8 @@ builder.Services.AddMuleControlPlane(controlPlane => controlPlane
     .UseMuleSchedulingWeb()
     .UseMuleGovernanceWeb()
     .UseMuleRecoveryWorkbenchWeb()
-    .UseMuleResultsWeb());
+    .UseMuleResultsWeb()
+    .UseMuleExecutionPlansWeb());
 builder.Services.AddScoped<PaymentService>();
 builder.Services.AddMule(mule => mule
     .UseEntityFrameworkCore<SampleRuntimeDbContext>()
@@ -54,6 +58,13 @@ builder.Services.AddMule(mule => mule
         options.MaximumLifecyclePayloadLength = 64 * 1024;
     })
     .UseEntityFrameworkResults<SampleRuntimeDbContext>()
+    .UseExecutionPlans(options =>
+    {
+        options.DispatchBatchSize = 100;
+        options.DispatchLockDuration = TimeSpan.FromMinutes(1);
+        options.RecoveryInterval = TimeSpan.FromSeconds(15);
+    })
+    .UseEntityFrameworkExecutionPlans<SampleRuntimeDbContext>()
     .Configure(options =>
     {
         options.MaxDegreeOfParallelism = 16;
@@ -83,6 +94,8 @@ builder.Services.AddMule(mule => mule
     .UseMultiTenancy()
     .For<PaymentService, CapturePayment>(SampleActions.CapturePayment,
         (service, context, cancellationToken) => service.CaptureAsync(context, cancellationToken))
+    .For<PaymentService, CapturePayment>(SampleActions.ValidatePayment,
+        (service, context, cancellationToken) => service.ValidateAsync(context, cancellationToken))
     .UseScheduling(scheduling => scheduling
         .Configure(options =>
         {
@@ -100,7 +113,7 @@ builder.Services.AddMule(mule => mule
             ServiceId = ServiceId.From("payments-api"),
             Environment = EnvironmentId.From("local"),
             InstanceId = InstanceId.From(Environment.MachineName),
-            ApplicationVersion = "3.1.0",
+            ApplicationVersion = "4.0.0",
             Capabilities = ["cancel", "replay", "local-transport"]
         };
         options.BatchSize = 256;
@@ -110,6 +123,7 @@ builder.Services.AddMule(mule => mule
         .UseMuleGovernance()
         .UseMuleScheduling()
         .UseMuleResults()
+        .UseMuleExecutionPlans()
         .UseEntityFrameworkCoreJournal<SampleRuntimeDbContext>()
         .UseLocalTransport()));
 
@@ -195,6 +209,32 @@ app.MapGet("/sample/results/{actionId}", async (string actionId, IMuleResultsSto
         Progress = await storage.GetProgressAsync(id, cancellationToken)
     });
 });
+app.MapPost("/sample/plans/start", async (
+    IMuleExecutionPlanClient plans,
+    IMuleTenantContextAccessor tenants,
+    CancellationToken cancellationToken,
+    string tenant = null) =>
+{
+    var tenantKey = TenantKey.From(string.IsNullOrWhiteSpace(tenant) ? "tenant:north" : tenant);
+    var orderId = $"plan-order-{Ulid.NewUlid()}";
+    var resource = ResourceKey.From(orderId);
+    using var tenantScope = tenants.BeginScope(new MuleTenantContext(tenantKey, resource));
+    var request = new CapturePayment(orderId, Random.Shared.Next(100, 5000));
+    var planId = await plans.StartAsync(
+        SampleExecutionPlans.Payment,
+        plan => plan
+            .Step(SamplePlanSteps.Validate, SampleActions.ValidatePayment, request, options => options.Lane = "payments")
+            .Step(SamplePlanSteps.Capture, SampleActions.CapturePayment, request,
+                options => options.Lane = "payments", SamplePlanSteps.Validate),
+        options =>
+        {
+            options.CorrelationId = $"payment-plan-{Ulid.NewUlid()}";
+            options.Tenant = tenantKey;
+            options.Resource = resource;
+        },
+        cancellationToken);
+    return Results.Accepted(value: new { PlanId = planId, OrderId = orderId });
+});
 
 await app.RunAsync();
 
@@ -207,7 +247,19 @@ public sealed record SettlementRequest(string Currency, int AccountCount);
 
 public static class SampleActions
 {
+    public static readonly ActionKey ValidatePayment = ActionKey.From("payments.validate.v1");
     public static readonly ActionKey CapturePayment = ActionKey.From("payments.capture.v1");
+}
+
+public static class SampleExecutionPlans
+{
+    public static readonly ExecutionPlanKey Payment = ExecutionPlanKey.From("payments.process.v1");
+}
+
+public static class SamplePlanSteps
+{
+    public static readonly ExecutionPlanStepKey Validate = ExecutionPlanStepKey.From("validate");
+    public static readonly ExecutionPlanStepKey Capture = ExecutionPlanStepKey.From("capture");
 }
 
 public sealed class PaymentService(IMuleTenantContextAccessor tenants)
@@ -243,6 +295,17 @@ public sealed class PaymentService(IMuleTenantContextAccessor tenants)
         await context.SetResultAsync(
             new CapturePaymentResult(context.Payload.OrderId, context.Payload.Amount, "captured"),
             cancellationToken: cancellationToken);
+    }
+
+    public async ValueTask ValidateAsync(
+        MuleActionContext<CapturePayment> context,
+        CancellationToken cancellationToken)
+    {
+        if (tenants.Current?.Tenant != context.Tenant)
+            throw new InvalidOperationException("The action tenant was not restored in the handler scope.");
+        await Task.Delay(Random.Shared.Next(80, 180), cancellationToken);
+        if (context.Payload.Amount <= 0)
+            throw new InvalidOperationException($"Payment {context.Payload.OrderId} has an invalid amount.");
     }
 }
 

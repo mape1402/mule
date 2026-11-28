@@ -1,0 +1,45 @@
+@page
+@using System.Text.Json
+@attribute [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
+@model Mule.ExecutionPlans.ControlPlane.Web.Areas.MuleExecutionPlansControlPlane.Pages.IndexModel
+@{ ViewData["Title"] = "Execution plans"; }
+@section Head {
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" />
+    <link rel="stylesheet" href="/_content/Mule.DurableActions.ExecutionPlans.ControlPlane.Web/css/execution-plans.css" asp-append-version="true" />
+}
+<main class="mule-plans" data-mule-plans data-source="@Url.Page(null, "List")" data-details="@Url.Page(null, "Details")">
+    <section class="mule-plans-workspace" data-workspace>
+        <section class="mule-plans-grid-surface" aria-label="Durable execution plans">
+            <div class="mule-plans-toolbar">
+                <label class="mule-plans-search"><i class="bi bi-search" aria-hidden="true"></i><input type="search" data-search placeholder="Search plan, service, action, correlation, or error" aria-label="Search execution plans" autocomplete="off" /></label>
+                <select data-status aria-label="Filter by status"><option value="">All statuses</option>@foreach (var status in Enum.GetValues<MuleExecutionPlanStatus>()) { <option value="@status">@status</option> }</select>
+                <details class="mule-plans-scope"><summary><i class="bi bi-funnel"></i><span>Scope</span></summary><div><label><span>Tenant</span><input data-tenant autocomplete="off" /></label><label><span>Resource</span><input data-resource autocomplete="off" /></label></div></details>
+                <div class="mule-plans-tools">
+                    <div class="mule-time-range" role="group" aria-label="Execution plans time range">
+                        @foreach (var hours in new[] { 1, 3, 6 }) { <button type="button" data-hours="@hours" aria-pressed="@(hours == 3 ? "true" : "false")">@hours.ToString()h</button> }
+                        @foreach (var days in new[] { 1, 7, 30, 90, 120 }) { <button type="button" data-days="@days" aria-pressed="false">@days.ToString()d</button> }
+                    </div>
+                    <button type="button" class="mule-plans-icon" data-refresh title="Refresh" aria-label="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
+                    <button type="button" class="mule-plans-icon" data-fit title="Fit columns" aria-label="Fit columns"><i class="bi bi-arrows-expand-vertical"></i></button>
+                </div>
+            </div>
+            <div id="mulePlansGrid" aria-label="Execution plans grid"></div>
+            <footer class="mule-plans-footer"><span><i></i>Live updates</span><span data-count>0 plans</span></footer>
+        </section>
+        <aside class="mule-plans-inspector" data-inspector inert aria-hidden="true">
+            <header><div><span>Execution plan</span><h2 data-title>Select a plan</h2></div><button type="button" class="mule-plans-icon" data-close aria-label="Close"><i class="bi bi-x-lg"></i></button></header>
+            <div class="mule-plans-inspector-body">
+                <dl data-properties></dl>
+                <section><div class="mule-plans-section-title"><h3>Dependency steps</h3><span data-step-count></span></div><ol class="mule-plan-steps" data-steps></ol></section>
+            </div>
+        </aside>
+    </section>
+</main>
+@section Scripts {
+    <script>window.MuleControlPlane = { hubPath: @Html.Raw(JsonSerializer.Serialize(Model.LiveHubPath)) };</script>
+    <script src="https://cdn.jsdelivr.net/npm/@@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@36.3.0/dist/ag-grid-community.min.js"></script>
+    <script src="/_content/Mule.DurableActions.ControlPlane.Web/js/control-plane-live.js" asp-append-version="true"></script>
+    <script src="/_content/Mule.DurableActions.ExecutionPlans.ControlPlane.Web/js/execution-plans.js" asp-append-version="true"></script>
+}

@@ -26,6 +26,10 @@
     <ProjectReference Include="..\..\src\Mule.Results.EntityFrameworkCore\Mule.Results.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\..\src\Mule.Results.ControlPlane\Mule.Results.ControlPlane.csproj" />
     <ProjectReference Include="..\..\src\Mule.Results.ControlPlane.Web\Mule.Results.ControlPlane.Web.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ExecutionPlans\Mule.ExecutionPlans.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ExecutionPlans.EntityFrameworkCore\Mule.ExecutionPlans.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ExecutionPlans.ControlPlane\Mule.ExecutionPlans.ControlPlane.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ExecutionPlans.ControlPlane.Web\Mule.ExecutionPlans.ControlPlane.Web.csproj" />
     <ProjectReference Include="..\..\src\Mule.Recovery.ControlPlane\Mule.Recovery.ControlPlane.csproj" />
     <ProjectReference Include="..\..\src\Mule.Recovery.ControlPlane.Web\Mule.Recovery.ControlPlane.Web.csproj" />
     <ProjectReference Include="..\..\src\Mule.Scheduling\Mule.Scheduling.csproj" />
