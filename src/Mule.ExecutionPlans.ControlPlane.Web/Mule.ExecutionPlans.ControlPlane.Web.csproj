@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.ExecutionPlans.ControlPlane.Web</PackageId>
+    <Title>Mule Execution Plans Control Plane Web UI</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Optional AG Grid operations UI for Mule execution plans and dependency graphs.</Description>
+    <PackageTags>$(PackageTags);execution-plans;control-plane;ui;ag-grid;dag</PackageTags>
+    <AddRazorSupportForMvc>true</AddRazorSupportForMvc>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Zoorce.Web.UI" Version="1.4.0" />
+    <ProjectReference Include="..\Mule.ExecutionPlans.ControlPlane\Mule.ExecutionPlans.ControlPlane.csproj" />
+    <ProjectReference Include="..\Mule.ControlPlane.Web\Mule.ControlPlane.Web.csproj" />
+  </ItemGroup>
+</Project>

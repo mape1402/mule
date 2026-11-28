@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.ExecutionPlans</PackageId>
+    <Title>Mule Execution Plans</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Durable dependency plans for coordinating Mule actions without coupling application handlers.</Description>
+    <PackageTags>$(PackageTags);execution-plans;dag;dependencies;workflow</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Mule\Mule.csproj" />
+  </ItemGroup>
+</Project>

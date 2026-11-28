@@ -1,0 +1,59 @@
+body:has(.mule-plans) { overflow: hidden; }
+.z-main:has(> .mule-plans) { min-height: 0; padding: 18px; overflow: hidden; }
+.mule-plans { --surface: var(--z-surface, #fff); --subtle: var(--z-subtle, #f3f0f7); --canvas: var(--z-canvas, #faf9fb); --text: var(--z-text, #211d28); --muted: var(--z-muted, #665e72); --border: var(--z-border, #ded9e7); --primary: var(--z-primary, #7557a8); height: calc(100dvh - var(--z-topbar-height, 56px) - 36px); min-height: 0; color: var(--text); }
+.mule-plans-workspace { display: grid; height: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr) 0; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); transition: grid-template-columns .2s ease; }
+.mule-plans-workspace.inspector-open { grid-template-columns: minmax(0, 1fr) 390px; }
+.mule-plans-grid-surface { display: grid; min-width: 0; min-height: 0; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.mule-plans-toolbar { position: relative; display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+.mule-plans-search { display: flex; width: min(410px, 36vw); height: 32px; align-items: center; gap: 7px; padding: 0 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--subtle); color: var(--primary); }
+.mule-plans-search input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 10px; }
+.mule-plans-toolbar > select { height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 9px; }
+.mule-plans-tools { display: flex; align-items: center; gap: 5px; margin-left: auto; }
+.mule-plans-icon, .mule-plans-copy { display: inline-grid; width: 30px; height: 30px; padding: 0; place-items: center; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--muted); }
+.mule-plans-icon:hover, .mule-plans-copy:hover { color: var(--primary); border-color: var(--primary); }
+.mule-plans-scope { position: relative; }
+.mule-plans-scope summary { display: flex; height: 30px; align-items: center; gap: 5px; padding: 0 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); cursor: pointer; font-size: 9px; font-weight: 700; list-style: none; }
+.mule-plans-scope summary::-webkit-details-marker { display: none; }
+.mule-plans-scope > div { position: absolute; z-index: 6; top: 36px; display: grid; width: 230px; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); box-shadow: 0 10px 24px color-mix(in srgb, #000 18%, transparent); }
+.mule-plans-scope label { display: grid; gap: 3px; color: var(--muted); font-size: 9px; font-weight: 700; }
+.mule-plans-scope input { height: 30px; padding: 0 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--subtle); color: var(--text); }
+#mulePlansGrid { min-width: 0; min-height: 0; }
+.mule-plans-footer { display: flex; height: 31px; align-items: center; justify-content: space-between; padding: 0 11px; border-top: 1px solid var(--border); color: var(--muted); font-size: 9px; }
+.mule-plans-footer > span:first-child { display: flex; align-items: center; gap: 6px; }
+.mule-plans-footer i { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); }
+.mule-plans-main { display: flex; min-width: 0; height: 100%; flex-direction: column; justify-content: center; }
+.mule-plans-main strong, .mule-plans-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mule-plans-main small { color: var(--muted); font-size: 8px; }
+.mule-plans-copy-cell { display: flex; min-width: 0; align-items: center; gap: 4px; }
+.mule-plans-copy-cell span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mule-plans-copy { width: 22px; height: 22px; flex: 0 0 auto; border: 0; }
+.mule-plans-status { display: inline-flex; padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px; color: var(--muted); font-size: 9px; font-weight: 700; }
+.mule-plans-status.completed { color: #1f7a52; border-color: color-mix(in srgb, #1f7a52 35%, var(--border)); background: color-mix(in srgb, #1f7a52 9%, var(--surface)); }
+.mule-plans-status.failed, .mule-plans-status.cancelled { color: #b43d4f; border-color: color-mix(in srgb, #b43d4f 35%, var(--border)); background: color-mix(in srgb, #b43d4f 9%, var(--surface)); }
+.mule-plans-progress { display: flex; align-items: center; gap: 7px; }
+.mule-plans-progress > div { width: 70px; height: 5px; overflow: hidden; border-radius: 3px; background: var(--subtle); }
+.mule-plans-progress i { display: block; height: 100%; background: var(--primary); }
+.mule-plans-progress span { color: var(--muted); font-size: 9px; }
+.mule-plans-inspector { display: grid; min-width: 0; min-height: 0; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; border-left: 1px solid var(--border); opacity: 0; }
+.inspector-open .mule-plans-inspector { opacity: 1; }
+.mule-plans-inspector > header { display: flex; min-width: 0; align-items: flex-start; justify-content: space-between; padding: 13px; border-bottom: 1px solid var(--border); }
+.mule-plans-inspector header span { color: var(--primary); font-size: 8px; font-weight: 800; text-transform: uppercase; }
+.mule-plans-inspector h2 { margin: 3px 0 0; overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.mule-plans-inspector-body { min-height: 0; overflow: auto; padding: 13px; }
+.mule-plans-inspector dl { display: grid; gap: 6px; margin: 0 0 18px; }
+.mule-plans-inspector dl > div { display: grid; min-width: 0; grid-template-columns: 94px minmax(0, 1fr) 24px; align-items: center; }
+.mule-plans-inspector dt { color: var(--muted); font-size: 9px; }
+.mule-plans-inspector dd { margin: 0; overflow: hidden; font-family: ui-monospace, monospace; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.mule-plans-section-title { display: flex; align-items: center; justify-content: space-between; }
+.mule-plans-section-title h3 { margin: 0; font-size: 11px; }
+.mule-plans-section-title span { color: var(--muted); font-size: 9px; }
+.mule-plan-steps { display: grid; gap: 0; margin: 12px 0 0; padding: 0; list-style: none; }
+.mule-plan-step { position: relative; display: grid; gap: 5px; padding: 10px 8px 10px 20px; border-left: 1px solid var(--border); }
+.mule-plan-step::before { position: absolute; top: 16px; left: -4px; width: 7px; height: 7px; border: 2px solid var(--surface); border-radius: 50%; background: var(--primary); content: ""; }
+.mule-plan-step > div { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
+.mule-plan-step strong { overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.mule-plan-step small { color: var(--muted); font-size: 8px; }
+.mule-plan-step p { margin: 0; color: var(--muted); font-size: 8px; }
+.mule-plan-step pre { max-height: 100px; margin: 2px 0 0; overflow: auto; padding: 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--canvas); color: var(--text); font-size: 8px; white-space: pre-wrap; word-break: break-word; }
+@media (max-width: 1040px) { .mule-plans-workspace.inspector-open { grid-template-columns: minmax(0, 1fr) min(370px, 44vw); } .mule-time-range { display: none; } }
+@media (max-width: 720px) { .z-main:has(> .mule-plans) { padding: 8px; } .mule-plans { height: calc(100dvh - var(--z-topbar-height, 56px) - 16px); } .mule-plans-workspace.inspector-open { grid-template-columns: 0 minmax(0, 1fr); } .mule-plans-search { width: min(100%, 280px); } .mule-plans-scope, .mule-plans-toolbar > select { display: none; } }
