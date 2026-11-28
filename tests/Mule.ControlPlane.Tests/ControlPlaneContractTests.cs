@@ -21,6 +21,7 @@ public sealed class ControlPlaneContractTests
         Assert.Contains("ControlPlaneActionSummary", action.ToString());
         Assert.Contains("ControlPlaneActivityPoint", point.ToString());
         Assert.Contains("ControlPlaneDashboardSnapshot", dashboard.ToString());
+        Assert.Equal(2, (dashboard with { Pending = 2 }).Pending);
     }
 
     [Theory]
@@ -72,6 +73,17 @@ public sealed class ControlPlaneContractTests
         Assert.Empty(eventEnvelope.Payload);
         Assert.Empty(command.Payload);
         Assert.Empty(eventEnvelope.Metadata);
+
+        IControlPlaneCommandHandler handler = new LegacyCommandHandler();
+        Assert.False(handler.CanHandle(null));
+        Assert.True(handler.CanHandle(command));
+        Assert.False(handler.CanHandle(command with { Kind = ControlPlaneCommandKind.ReplayAction }));
+        IControlPlaneCommandHandler typedHandler = new TypedCommandHandler();
+        Assert.True(typedHandler.CanHandle(command));
+        Assert.False(typedHandler.CanHandle(command with
+        {
+            PayloadType = ContractType.From("mule.replay-action.v1")
+        }));
     }
 
     [Fact]
@@ -176,5 +188,27 @@ public sealed class ControlPlaneContractTests
                 new(Ulid.NewUlid(), ControlPlaneCommandKind.CancelAction, ServiceId.From("orders"), EnvironmentId.From("test"), null, ControlPlaneCommandStatus.Pending, now, null, "tests", null, null),
                 new(Ulid.NewUlid(), ControlPlaneCommandKind.CancelAction, ServiceId.From("orders"), EnvironmentId.From("test"), null, ControlPlaneCommandStatus.Pending, now.AddDays(-10), null, "tests", null, null)
             ]);
+    }
+
+    private sealed class LegacyCommandHandler : IControlPlaneCommandHandler
+    {
+        public ControlPlaneCommandKind Kind => ControlPlaneCommandKind.CancelAction;
+
+        public ValueTask<ControlPlaneCommandExecutionResult> ExecuteAsync(
+            ControlPlaneCommandEnvelope command,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(ControlPlaneCommandExecutionResult.Completed());
+    }
+
+    private sealed class TypedCommandHandler : IControlPlaneCommandHandler
+    {
+        public ControlPlaneCommandKind Kind => ControlPlaneCommandKind.CancelAction;
+
+        public ContractType CommandType => ContractType.From("mule.cancel-action.v1");
+
+        public ValueTask<ControlPlaneCommandExecutionResult> ExecuteAsync(
+            ControlPlaneCommandEnvelope command,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(ControlPlaneCommandExecutionResult.Completed());
     }
 }

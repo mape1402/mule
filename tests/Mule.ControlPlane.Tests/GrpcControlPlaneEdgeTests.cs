@@ -23,6 +23,7 @@ public sealed class GrpcControlPlaneEdgeTests
     [Fact]
     public async Task ServerRejectsMissingAndEmptyHelloMessages()
     {
+        Assert.Throws<ArgumentNullException>(() => new ControlPlaneGrpcService(null));
         using var server = CreateServer();
         using var channel = CreateChannel(server);
         var client = new ControlPlaneStream.ControlPlaneStreamClient(channel);
@@ -147,6 +148,55 @@ public sealed class GrpcControlPlaneEdgeTests
         var channel = GetField<Channel<ControlPlaneCommandEnvelope>>(transport, "_commands");
         Assert.True(channel.Reader.TryRead(out var received));
         Assert.Equal(command.CommandId, received.CommandId);
+    }
+
+    [Fact]
+    public async Task Reader_Ignores_A_Duplicate_Acknowledgement()
+    {
+        await using var transport = TransportWithoutAddress();
+        var pending = GetField<ConcurrentDictionary<string, TaskCompletionSource<ControlPlaneEventAck>>>(
+            transport,
+            "_acknowledgements");
+        var completion = new TaskCompletionSource<ControlPlaneEventAck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pending["batch"] = completion;
+        var acknowledgement = new ServerMessage
+        {
+            EventAck = new EventAckMessage { BatchId = "batch", ContiguousSequence = 3 }
+        };
+        acknowledgement.EventAck.AcceptedEventIds.Add(Ulid.NewUlid().ToString());
+        acknowledgement.EventAck.RejectedEventIds.Add(Ulid.NewUlid().ToString());
+
+        await InvokeReaderAsync(
+            transport,
+            new SequenceReader<ServerMessage>(acknowledgement, acknowledgement),
+            CancellationToken.None);
+
+        Assert.Equal(3, (await completion.Task).ContiguousSequence);
+    }
+
+    [Fact]
+    public async Task Connection_Rechecks_State_After_Waiting_For_The_Gate()
+    {
+        var transport = TransportWithoutAddress();
+        var identity = Identity();
+        var gate = GetField<SemaphoreSlim>(transport, "_connectionGate");
+        var reader = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await gate.WaitAsync();
+        try
+        {
+            var connecting = InvokeEnsureConnectedAsync(transport, identity, CancellationToken.None).AsTask();
+            await Task.Yield();
+            SetConnectedState(transport, identity, reader.Task);
+            gate.Release();
+            await connecting;
+        }
+        finally
+        {
+            if (gate.CurrentCount == 0)
+                gate.Release();
+            reader.TrySetResult();
+            await transport.DisposeAsync();
+        }
     }
 
     [Fact]
@@ -294,6 +344,19 @@ public sealed class GrpcControlPlaneEdgeTests
     }
 
     [Fact]
+    public void Local_Replica_Transport_Registration_Is_Chained_And_Idempotent()
+    {
+        var services = new ServiceCollection();
+        var builder = new ControlPlaneAgentBuilder(services);
+
+        Assert.Throws<ArgumentNullException>(() =>
+            LocalControlPlaneTransportRegistrationExtensions.AddLocalReplicaTransport(null));
+        Assert.Same(builder, builder.AddLocalReplicaTransport());
+        Assert.Same(builder, builder.AddLocalReplicaTransport());
+        Assert.Single(services.Where(x => x.ServiceType == typeof(IControlPlaneReplicaTransport)));
+    }
+
+    [Fact]
     public async Task DuplexServerUsesIndependentScopesForIngestionAndCommands()
     {
         using var server = CreateServer(configureServices: services =>
@@ -378,6 +441,17 @@ public sealed class GrpcControlPlaneEdgeTests
     {
         var method = typeof(GrpcControlPlaneTransport).GetMethod("DisposeConnectionAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
         await (ValueTask)method.Invoke(transport, null)!;
+    }
+
+    private static ValueTask InvokeEnsureConnectedAsync(
+        GrpcControlPlaneTransport transport,
+        ControlPlaneAgentIdentity identity,
+        CancellationToken cancellationToken)
+    {
+        var method = typeof(GrpcControlPlaneTransport).GetMethod(
+            "EnsureConnectedAsync",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        return (ValueTask)method.Invoke(transport, [identity, cancellationToken])!;
     }
 
     private static T GetField<T>(object instance, string name)
