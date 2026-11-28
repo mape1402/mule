@@ -32,22 +32,24 @@ public sealed class FileControlPlaneJournal : IControlPlaneJournal
     {
         ArgumentNullException.ThrowIfNull(envelope);
         await _gate.WaitAsync(cancellationToken);
+        ControlPlaneEventEnvelope persisted;
         try
         {
             await EnsureLoadedAsync(cancellationToken);
-            var persisted = envelope with { Sequence = ++_nextSequence };
+            persisted = envelope with { Sequence = ++_nextSequence };
             Directory.CreateDirectory(Path.GetDirectoryName(_journalPath)!);
             await using var stream = new FileStream(_journalPath, FileMode.Append, FileAccess.Write, FileShare.Read, 4096, FileOptions.Asynchronous);
             await JsonSerializer.SerializeAsync(stream, persisted, _json, cancellationToken);
             await stream.WriteAsync("\n"u8.ToArray(), cancellationToken);
             await stream.FlushAsync(cancellationToken);
             _entries.Add(persisted);
-            return persisted;
         }
         finally
         {
             _gate.Release();
         }
+
+        return persisted;
     }
 
     public async ValueTask<IReadOnlyCollection<ControlPlaneEventEnvelope>> ReadPendingAsync(

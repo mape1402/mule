@@ -215,6 +215,35 @@ public sealed class ControlPlaneStoreEdgeTests
     }
 
     [Fact]
+    public async Task ReplayProjection_Links_Related_Action_When_Events_Arrive_Out_Of_Order()
+    {
+        await using var provider = CreateProvider();
+        var identity = Identity();
+        var sourceId = Ulid.NewUlid();
+        var replayId = Ulid.NewUlid();
+        var now = DateTimeOffset.UtcNow;
+
+        await IngestAsync(provider,
+            Event(identity, replayId, 1, ControlPlaneEventKind.ActionCreated, now),
+            Event(identity, sourceId, 2, ControlPlaneEventKind.ActionCreated, now.AddSeconds(1)),
+            Event(identity, sourceId, 3, ControlPlaneEventKind.ReplayAccepted, now.AddSeconds(2),
+                JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    ReplayActionId = replayId,
+                    ReplayRootActionId = sourceId,
+                    ReplaySequence = 2
+                })));
+
+        await using var scope = provider.CreateAsyncScope();
+        var replay = await scope.ServiceProvider.GetRequiredService<IControlPlaneQueryService>()
+            .GetActionAsync(replayId);
+
+        Assert.Equal(sourceId, replay.ReplayOfActionId);
+        Assert.Equal(sourceId, replay.ReplayRootActionId);
+        Assert.Equal(2, replay.ReplaySequence);
+    }
+
+    [Fact]
     public async Task CommandSummariesProjectRelatedActionTelemetryFromTheirPayload()
     {
         await using var provider = CreateProvider();
@@ -474,6 +503,7 @@ public sealed class ControlPlaneStoreEdgeTests
         Assert.Throws<ArgumentNullException>(() => new ControlPlaneIngestion(null, sanitizer, publisher));
         Assert.Throws<ArgumentNullException>(() => new ControlPlaneIngestion(store, null, publisher));
         Assert.Throws<ArgumentNullException>(() => new ControlPlaneIngestion(store, sanitizer, null));
+        Assert.NotNull(new ControlPlaneIngestion(store, sanitizer, publisher, null));
     }
 
     [Fact]

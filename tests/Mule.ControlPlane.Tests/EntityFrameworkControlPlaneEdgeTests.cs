@@ -44,8 +44,10 @@ public sealed class EntityFrameworkControlPlaneEdgeTests
         Assert.Empty(restored.Metadata);
 
         entry.Metadata = "null";
+        entry.Payload = null;
         restored = EntityFrameworkControlPlaneJournalMapper.ToEnvelope(entry);
         Assert.Null(restored.Metadata);
+        Assert.Empty(restored.Payload);
 
         var sequenced = EntityFrameworkControlPlaneJournalMapper.ToEntry(Event(42));
         Assert.Equal(42, sequenced.Sequence);

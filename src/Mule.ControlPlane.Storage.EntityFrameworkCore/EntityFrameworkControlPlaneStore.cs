@@ -859,10 +859,15 @@ internal sealed class EntityFrameworkControlPlaneStore : IControlPlaneServerStor
     }
 
     private static bool CanClaim(ControlPlaneCommandRecord command, string instance, DateTimeOffset now)
-        => (command.Status == ControlPlaneCommandStatus.Pending
-            || (command.Status == ControlPlaneCommandStatus.Dispatched && command.LeaseExpiresOnUtc <= now))
-            && (command.ExpiresOnUtc == null || command.ExpiresOnUtc > now)
-            && (command.TargetInstanceId == null || command.TargetInstanceId == instance);
+    {
+        var available = command.Status == ControlPlaneCommandStatus.Pending
+            || command.Status == ControlPlaneCommandStatus.Dispatched
+            && command.LeaseExpiresOnUtc is { } leaseExpiration
+            && leaseExpiration <= now;
+        var active = command.ExpiresOnUtc is not { } expiration || expiration > now;
+        var targetMatches = command.TargetInstanceId == null || command.TargetInstanceId == instance;
+        return available && active && targetMatches;
+    }
 
     private static TimeSpan Normalize(TimeSpan value, TimeSpan fallback) => value <= TimeSpan.Zero ? fallback : value;
 

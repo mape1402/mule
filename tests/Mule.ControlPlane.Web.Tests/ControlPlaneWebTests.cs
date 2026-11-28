@@ -84,6 +84,21 @@ public sealed partial class ControlPlaneWebTests
     }
 
     [Fact]
+    public void Time_Ranges_Normalize_Legacy_Days_And_Hour_Overrides()
+    {
+        var now = DateTimeOffset.Parse("2026-11-27T12:00:00Z");
+        var time = new FixedTimeProvider(now);
+
+        Assert.Equal(7, ControlPlaneTimeRange.Normalize(0));
+        Assert.Equal(30, ControlPlaneTimeRange.Normalize(30));
+        Assert.Null(ControlPlaneTimeRange.NormalizeHours(2));
+        Assert.Equal(3, ControlPlaneTimeRange.NormalizeHours(3));
+        Assert.Equal(now.AddDays(-1), ControlPlaneTimeRange.GetSinceUtc(1, time));
+        Assert.Equal(now.AddHours(-6), ControlPlaneTimeRange.GetSinceUtc(120, 6, time));
+        Assert.Throws<ArgumentNullException>(() => ControlPlaneTimeRange.GetSinceUtc(1, null));
+    }
+
+    [Fact]
     public async Task StaticAssetsAdaptThirdPartyComponentsToTheZoorceTheme()
     {
         var webRoot = Path.GetFullPath(Path.Combine(
@@ -780,6 +795,11 @@ public sealed partial class ControlPlaneWebTests
     {
         public IHubClients Clients { get; } = clients;
         public IGroupManager Groups { get; } = groups;
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 
     [GeneratedRegex("name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"")]
