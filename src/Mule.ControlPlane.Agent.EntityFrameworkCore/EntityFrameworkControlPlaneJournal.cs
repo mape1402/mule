@@ -12,6 +12,7 @@ internal sealed class EntityFrameworkControlPlaneJournal<TDbContext> : IControlP
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ControlPlaneAgentIdentity _identity;
+    private readonly SemaphoreSlim _acknowledgementGate = new(1, 1);
     private long _lastAcknowledgedSequence;
 
     public EntityFrameworkControlPlaneJournal(
@@ -27,7 +28,7 @@ internal sealed class EntityFrameworkControlPlaneJournal<TDbContext> : IControlP
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(envelope);
-        await using var scope = _scopeFactory.CreateAsyncScope();
+        using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<TDbContext>();
         var entry = EntityFrameworkControlPlaneJournalMapper.ToEntry(envelope);
         await db.Set<MuleLifecycleJournalEntry>().AddAsync(entry, cancellationToken);
@@ -39,7 +40,7 @@ internal sealed class EntityFrameworkControlPlaneJournal<TDbContext> : IControlP
         int batchSize,
         CancellationToken cancellationToken = default)
     {
-        await using var scope = _scopeFactory.CreateAsyncScope();
+        using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<TDbContext>();
         var entries = await db.Set<MuleLifecycleJournalEntry>()
             .AsNoTracking()
@@ -59,7 +60,7 @@ internal sealed class EntityFrameworkControlPlaneJournal<TDbContext> : IControlP
         if (ids.Length == 0)
             return;
 
-        await using var scope = _scopeFactory.CreateAsyncScope();
+        using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<TDbContext>();
         var entries = await db.Set<MuleLifecycleJournalEntry>().Where(x => ids.Contains(x.EventId)).ToListAsync(cancellationToken);
         if (entries.Count == 0)
@@ -67,33 +68,37 @@ internal sealed class EntityFrameworkControlPlaneJournal<TDbContext> : IControlP
         db.RemoveRange(entries);
         await db.SaveChangesAsync(cancellationToken);
         var sequence = entries.Max(x => x.Sequence);
-        InterlockedExtensions.Max(ref _lastAcknowledgedSequence, sequence);
+        await _acknowledgementGate.WaitAsync(cancellationToken);
+        try
+        {
+            _lastAcknowledgedSequence = Math.Max(_lastAcknowledgedSequence, sequence);
+        }
+        finally
+        {
+            _acknowledgementGate.Release();
+        }
     }
 
     public async ValueTask<ControlPlaneJournalState> GetStateAsync(CancellationToken cancellationToken = default)
     {
-        await using var scope = _scopeFactory.CreateAsyncScope();
+        using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<TDbContext>();
         var query = db.Set<MuleLifecycleJournalEntry>().AsNoTracking()
             .Where(x => x.ServiceId == _identity.ServiceId.Value && x.Environment == _identity.Environment.Value);
+        long acknowledgedSequence;
+        await _acknowledgementGate.WaitAsync(cancellationToken);
+        try
+        {
+            acknowledgedSequence = _lastAcknowledgedSequence;
+        }
+        finally
+        {
+            _acknowledgementGate.Release();
+        }
         return new ControlPlaneJournalState(
-            Interlocked.Read(ref _lastAcknowledgedSequence),
+            acknowledgedSequence,
             await query.CountAsync(cancellationToken),
             await query.OrderBy(x => x.Sequence).Select(x => (DateTimeOffset?)x.OccurredOnUtc).FirstOrDefaultAsync(cancellationToken));
-    }
-
-    private static class InterlockedExtensions
-    {
-        public static void Max(ref long location, long value)
-        {
-            var current = Interlocked.Read(ref location);
-            while (current < value)
-            {
-                var observed = Interlocked.CompareExchange(ref location, value, current);
-                if (observed == current) return;
-                current = observed;
-            }
-        }
     }
 }
 

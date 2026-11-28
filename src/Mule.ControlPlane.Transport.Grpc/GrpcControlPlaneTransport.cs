@@ -126,6 +126,14 @@ internal sealed class GrpcControlPlaneTransport : IControlPlaneReplicaTransport,
         }
     }
 
+    private static IReadOnlyCollection<Ulid> ParseEventIds(IEnumerable<string> values)
+    {
+        var result = new List<Ulid>();
+        foreach (var value in values)
+            result.Add(Ulid.Parse(value));
+        return result;
+    }
+
     private async Task ReadServerAsync(IAsyncStreamReader<ServerMessage> reader, CancellationToken cancellationToken)
     {
         try
@@ -133,16 +141,23 @@ internal sealed class GrpcControlPlaneTransport : IControlPlaneReplicaTransport,
             while (await reader.MoveNext(cancellationToken))
             {
                 var message = reader.Current;
-                if (message.EventAck != null && _acknowledgements.TryGetValue(message.EventAck.BatchId, out var completion))
+                if (message.EventAck != null)
                 {
-                    completion.TrySetResult(new ControlPlaneEventAck
+                    if (_acknowledgements.TryGetValue(message.EventAck.BatchId, out var completion))
                     {
-                        ContiguousSequence = message.EventAck.ContiguousSequence,
-                        AcceptedEventIds = message.EventAck.AcceptedEventIds.Select(Ulid.Parse).ToArray(),
-                        RejectedEventIds = message.EventAck.RejectedEventIds.Select(Ulid.Parse).ToArray()
-                    });
+                        var acknowledgement = new ControlPlaneEventAck
+                        {
+                            ContiguousSequence = message.EventAck.ContiguousSequence,
+                            AcceptedEventIds = ParseEventIds(message.EventAck.AcceptedEventIds),
+                            RejectedEventIds = ParseEventIds(message.EventAck.RejectedEventIds)
+                        };
+                        completion.TrySetResult(acknowledgement);
+                    }
+
+                    continue;
                 }
-                else if (message.Command != null)
+
+                if (message.Command != null)
                 {
                     await _commands.Writer.WriteAsync(GrpcControlPlaneMapper.ToModel(message.Command), cancellationToken);
                 }

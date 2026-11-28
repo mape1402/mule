@@ -244,7 +244,7 @@ public sealed class IndexModel : PageModel
 
     public sealed record ActionCommandRequest(string ActionId, string ServiceId, string Environment, string Reason);
 
-    private sealed record EventDetails
+    private sealed class EventDetails
     {
         public int? Attempt { get; init; }
         public string Error { get; init; }
