@@ -40,6 +40,20 @@ Local .NET 10 short run on Windows 11. Each reported operation is one typed requ
 | Enqueue typed task | 10.02 us | 1.82 KB |
 | Upsert recurring schedule | 13.04 us | 2.34 KB |
 
+## Execution Plan API Microbenchmark
+
+```powershell
+dotnet run --project benchmarks/Mule.Benchmarks/Mule.Benchmarks.csproj -c Release -f net10.0 -- --filter "*ExecutionPlan*" --job short
+```
+
+`ExecutionPlanBenchmarks` measures creation of an in-memory durable DAG with three typed action steps and two dependency edges. It includes payload serialization, plan and step persistence, lifecycle publication, and dispatch signaling; it excludes handler execution and database latency.
+
+Local short run on .NET 10.0.15 and Windows 11. Each operation is one three-step execution plan; results are environment-specific.
+
+| Operation | Mean | Allocation |
+| --- | ---: | ---: |
+| Start three-step execution plan | 72.75 us | 8.35 KB |
+
 ## CrowCast End-to-End Load Test
 
 `Mule.CrowCast.LoadTests` compares the complete durable workflow using two Mule replicas and shared SQL Server storage:
