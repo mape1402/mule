@@ -3,10 +3,10 @@
 [![Build](https://github.com/mape1402/mule/actions/workflows/build-and-release.yml/badge.svg)](https://github.com/mape1402/mule/actions/workflows/build-and-release.yml)
 [![NuGet](https://img.shields.io/nuget/v/Mule.DurableActions.svg)](https://www.nuget.org/packages/Mule.DurableActions)
 [![Downloads](https://img.shields.io/nuget/dt/Mule.DurableActions.svg)](https://www.nuget.org/packages/Mule.DurableActions)
-![Coverage](https://img.shields.io/badge/coverage-99.0%25-brightgreen)
+![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 ![License](https://img.shields.io/github/license/mape1402/mule.svg)
 
-![Mule durable action workflow](assets/readme-hero.png)
+![Mule modular durable execution platform](assets/readme-platform-v4.png)
 
 Mule is a .NET library for durable, resilient action execution.
 
@@ -27,6 +27,17 @@ dotnet add package Mule.DurableActions.CrowCast
 dotnet add package CrowCast.Akka
 dotnet add package Mule.DurableActions.Testing
 
+# Optional runtime capabilities.
+dotnet add package Mule.DurableActions.Governance
+dotnet add package Mule.DurableActions.Payloads
+dotnet add package Mule.DurableActions.OpenTelemetry
+dotnet add package Mule.DurableActions.MultiTenancy
+dotnet add package Mule.DurableActions.MultiTenancy.Scheduling
+dotnet add package Mule.DurableActions.Results
+dotnet add package Mule.DurableActions.Results.EntityFrameworkCore
+dotnet add package Mule.DurableActions.ExecutionPlans
+dotnet add package Mule.DurableActions.ExecutionPlans.EntityFrameworkCore
+
 # Durable task scheduling is optional.
 dotnet add package Mule.DurableActions.Scheduling
 dotnet add package Mule.DurableActions.Scheduling.EntityFrameworkCore
@@ -41,6 +52,14 @@ dotnet add package Mule.DurableActions.ControlPlane.Transport.Grpc
 dotnet add package Mule.DurableActions.ControlPlane.Web
 dotnet add package Mule.DurableActions.Scheduling.ControlPlane
 dotnet add package Mule.DurableActions.Scheduling.ControlPlane.Web
+dotnet add package Mule.DurableActions.Governance.ControlPlane
+dotnet add package Mule.DurableActions.Governance.ControlPlane.Web
+dotnet add package Mule.DurableActions.Recovery.ControlPlane
+dotnet add package Mule.DurableActions.Recovery.ControlPlane.Web
+dotnet add package Mule.DurableActions.Results.ControlPlane
+dotnet add package Mule.DurableActions.Results.ControlPlane.Web
+dotnet add package Mule.DurableActions.ExecutionPlans.ControlPlane
+dotnet add package Mule.DurableActions.ExecutionPlans.ControlPlane.Web
 ```
 
 - `Mule.DurableActions`: core API, dispatcher, registration, serialization, and contracts.
@@ -51,6 +70,15 @@ dotnet add package Mule.DurableActions.Scheduling.ControlPlane.Web
 - `Mule.DurableActions.FastLane.Redis`: optional Redis-backed buffer for high-throughput, multi-replica foreground work.
 - `Mule.DurableActions.CrowCast`: optional reactive recovery signals for saturated queues, retries, deferrals, and failed replicas.
 - `Mule.DurableActions.Testing`: test harness helpers for durable action assertions.
+- `Mule.DurableActions.Governance`: adaptive concurrency, rate limits, circuit breaking, deadlines, and fair workload policies.
+- `Mule.DurableActions.Payloads`: versioned contracts, upcasting, integrity validation, encryption, and external payload storage.
+- `Mule.DurableActions.OpenTelemetry`: traces and metrics for enqueue, execution, retries, deferrals, and terminal outcomes.
+- `Mule.DurableActions.MultiTenancy`: ambient tenant propagation, authorization, and execution isolation.
+- `Mule.DurableActions.MultiTenancy.Scheduling`: tenant propagation for scheduled tasks and recurring schedules.
+- `Mule.DurableActions.Results`: durable progress checkpoints and final action results.
+- `Mule.DurableActions.Results.EntityFrameworkCore`: provider-neutral EF Core persistence for progress and results.
+- `Mule.DurableActions.ExecutionPlans`: durable DAGs that coordinate existing Mule actions by dependency.
+- `Mule.DurableActions.ExecutionPlans.EntityFrameworkCore`: provider-neutral EF Core persistence and replica-safe claims for execution plans.
 - `Mule.DurableActions.Scheduling`: typed one-time and recurring tasks, cron planning, durable occurrences, and replica-safe coordination.
 - `Mule.DurableActions.Scheduling.EntityFrameworkCore`: provider-neutral EF Core storage for schedules and task occurrences.
 - `Mule.DurableActions.Scheduling.Testing`: deterministic time and scheduling test harness.
@@ -64,6 +92,14 @@ dotnet add package Mule.DurableActions.Scheduling.ControlPlane.Web
 - `Mule.DurableActions.ControlPlane.Web`: Zoorce operations UI with AG Grid, Apache ECharts, and SignalR invalidation.
 - `Mule.DurableActions.Scheduling.ControlPlane`: scheduling events, projections, and schedule commands for local or central Control Plane deployments.
 - `Mule.DurableActions.Scheduling.ControlPlane.Web`: scheduling dashboard, schedules grid, and execution history inside the existing Control Plane UI.
+- `Mule.DurableActions.Governance.ControlPlane`: governance projections, diagnostics, and runtime policy commands.
+- `Mule.DurableActions.Governance.ControlPlane.Web`: governance dashboard and policy operations.
+- `Mule.DurableActions.Recovery.ControlPlane`: failure analysis, replay previews, and tracked bulk recovery batches.
+- `Mule.DurableActions.Recovery.ControlPlane.Web`: interactive recovery workbench.
+- `Mule.DurableActions.Results.ControlPlane`: progress and result projections for local or central deployments.
+- `Mule.DurableActions.Results.ControlPlane.Web`: action result and progress explorer.
+- `Mule.DurableActions.ExecutionPlans.ControlPlane`: execution-plan projections and runtime capability integration.
+- `Mule.DurableActions.ExecutionPlans.ControlPlane.Web`: plan catalog and dependency-step inspector.
 
 Package IDs are descriptive, but namespaces stay short:
 
@@ -79,6 +115,12 @@ using Mule.CrowCast;
 using Mule.Testing;
 using Mule.Scheduling;
 using Mule.Scheduling.Testing;
+using Mule.Governance;
+using Mule.Payloads;
+using Mule.OpenTelemetry;
+using Mule.MultiTenancy;
+using Mule.Results;
+using Mule.ExecutionPlans;
 using Mule.ControlPlane;
 using Mule.ControlPlane.Agent;
 using Mule.ControlPlane.Server;
@@ -1125,6 +1167,228 @@ For large workloads, tune `WorkerCount` and `MaxDegreeOfParallelism` independent
 
 EF Core storage uses optimistic concurrency through `DurableAction.ConcurrencyToken`. When multiple replicas try to lock the same action, one update wins and the others back off without executing that action.
 
+## Adaptive Governance
+
+`Mule.DurableActions.Governance` applies admission policies immediately before handler execution. Policies compose across the default, lane, action, tenant, and resource scopes; the most restrictive active constraint wins without changing durable action identity or retry semantics.
+
+```csharp
+services.AddMule(mule => mule
+    .UseEntityFrameworkCore<AppDbContext>()
+    .UseGovernance(governance => governance
+        .ConfigureDefault(policy =>
+        {
+            policy.AdaptiveConcurrency = true;
+            policy.MinimumConcurrency = 4;
+            policy.InitialConcurrency = 16;
+            policy.MaximumConcurrency = 64;
+            policy.IncreaseEverySuccesses = 50;
+        })
+        .ForLane("payments", policy =>
+        {
+            policy.RequestsPerSecond = 500;
+            policy.BurstCapacity = 100;
+        })
+        .ForAction(BillingActionKeys.CapturePayment, policy =>
+        {
+            policy.CircuitFailureThreshold = 8;
+            policy.CircuitBreakDuration = TimeSpan.FromSeconds(30);
+        }))
+    .AddActionsFromAssemblyContaining<CapturePaymentAction>());
+```
+
+`MaxConcurrency` provides a fixed cap. `AdaptiveConcurrency` adjusts within `MinimumConcurrency` and `MaximumConcurrency`. Rate-limited or saturated work is deferred durably with `CapacityRetryDelay`; it does not consume the action retry budget. Circuit rejection follows the same durable deferral path.
+
+Use `IMuleGovernanceDiagnostics.GetSnapshot()` to inspect active permits, limits, tokens, failures, circuit state, and admission counters. `IMuleGovernanceManager` can pause a policy, override its concurrency limit, or reset its circuit. The optional Control Plane module exposes those same operations remotely.
+
+## Durable Payloads
+
+`Mule.DurableActions.Payloads` adds stable payload contracts, schema evolution, integrity hashes, optional encryption, and optional external storage. Action keys remain the durable operation identity; payload contract versions evolve independently.
+
+```csharp
+services.AddSingleton<IMulePayloadStore, BlobPayloadStore>();
+services.AddSingleton<IMulePayloadProtector>(provider =>
+    new MuleAesGcmPayloadProtector(
+        currentKeyId: "payload-key-2026-11",
+        currentKey: configuration.GetRequiredSection("Mule:PayloadKey").Get<byte[]>()!));
+
+services.AddMule(mule => mule
+    .UseEntityFrameworkCore<AppDbContext>()
+    .UsePayloads(payloads => payloads
+        .For<CapturePaymentV2>(BillingActionKeys.CapturePayment, schema => schema
+            .Contract("billing.capture-payment")
+            .CurrentVersion(2)
+            .Upcast(1, document =>
+            {
+                document["currency"] = "MXN";
+                return document;
+            }))
+        .UseExternalStore<BlobPayloadStore>(thresholdBytes: 64 * 1024)
+        .ProtectWith(provider => provider.GetRequiredService<IMulePayloadProtector>())))
+    .AddActionsFromAssemblyContaining<CapturePaymentAction>());
+```
+
+`IMulePayloadStore` lets the host choose blob, object, document, or another content store. Mule persists only its opaque reference after the configured threshold. `IMulePayloadProtector` lets the host own key acquisition and rotation; the built-in AES-GCM protector accepts the current key plus previous keys for reads. Mule validates the content hash before deserialization and applies every registered upcaster in order.
+
+Payload processing is shared by enqueue, replay, and execution plans. A protected, externalized, or versioned payload therefore follows the same pipeline on initial execution and recovery.
+
+## Multi-Tenancy
+
+`Mule.DurableActions.MultiTenancy` captures tenant and optional resource identity at enqueue, restores that context for execution, and invokes an application authorizer on both boundaries.
+
+```csharp
+services.AddSingleton<IMuleTenantAuthorizer, BillingTenantAuthorizer>();
+
+services.AddMule(mule => mule
+    .UseEntityFrameworkCore<AppDbContext>()
+    .UseMultiTenancy(options =>
+    {
+        options.RequireTenant = true;
+        options.AllowExplicitTenantOverride = false;
+        options.PropagateResource = true;
+    })
+    .UseScheduling(scheduling => scheduling
+        .AddTasksFromAssemblyContaining<SettlementTask>())
+    .UseMultiTenantScheduling()
+    .AddActionsFromAssemblyContaining<CapturePaymentAction>());
+```
+
+Create an ambient scope around application work:
+
+```csharp
+var tenants = scope.ServiceProvider.GetRequiredService<IMuleTenantContextAccessor>();
+
+using (tenants.BeginScope(new MuleTenantContext(
+    TenantKey.From("tenant:north"),
+    ResourceKey.From("order:1001"))))
+{
+    await mule.EnqueueAsync(
+        BillingActionKeys.CapturePayment,
+        new CapturePayment("order:1001", 120m),
+        cancellationToken);
+}
+```
+
+The context uses `AsyncLocal` propagation and is restored only for the execution scope. `IMuleTenantAuthorizer` receives `Enqueue` or `Execute`, tenant, resource, action key, and action id when available. A denied operation throws `MuleTenantAccessDeniedException`. The scheduling bridge snapshots the same context into one-time and recurring task definitions.
+
+## OpenTelemetry
+
+`Mule.DurableActions.OpenTelemetry` emits activities and metrics through the standard .NET `ActivitySource` and `Meter` APIs. It does not choose an exporter or telemetry backend.
+
+```csharp
+services.AddMule(mule => mule
+    .UseEntityFrameworkCore<AppDbContext>()
+    .UseOpenTelemetry(options =>
+    {
+        options.IncludeCorrelationId = true;
+        options.IncludeTenant = true;
+        options.IncludeResource = true;
+        options.RecordExceptionDetails = true;
+    })
+    .AddActionsFromAssemblyContaining<CapturePaymentAction>());
+
+services.AddOpenTelemetry()
+    .WithTracing(tracing => tracing.AddSource(MuleTelemetryNames.ActivitySource))
+    .WithMetrics(metrics => metrics.AddMeter(MuleTelemetryNames.Meter));
+```
+
+The default source and meter name is `Mule.DurableActions`. Activities preserve the enqueue trace context across durable execution and tag action key, lane, attempt, correlation, tenant, resource, and terminal outcome. Metrics cover enqueue, execution, completion, failure, retries, deferrals, and duration. Configure exporters, sampling, redaction, and resource attributes in the host's OpenTelemetry setup.
+
+## Results And Progress
+
+`Mule.DurableActions.Results` lets a handler publish ordered progress checkpoints and one durable final result without coupling the action contract to a response transport.
+
+```csharp
+services.AddMule(mule => mule
+    .UseEntityFrameworkCore<AppDbContext>()
+    .UseResults(options =>
+    {
+        options.IncludePayloadInLifecycleEvents = false;
+        options.MaximumLifecyclePayloadLength = 64 * 1024;
+    })
+    .UseEntityFrameworkResults<AppDbContext>(model =>
+    {
+        model.ConfigureResults = entity =>
+            entity.Property(x => x.ResultType).HasMaxLength(160);
+        model.ConfigureProgress = entity =>
+            entity.HasIndex(x => new { x.ActionId, x.Sequence }).IsUnique();
+    })
+    .AddActionsFromAssemblyContaining<ImportCatalogAction>());
+```
+
+Report from the action context:
+
+```csharp
+await context.ReportProgressAsync(
+    new ImportProgress(processed, total),
+    options =>
+    {
+        options.Percent = processed * 100 / total;
+        options.Message = $"Imported {processed} of {total}";
+    },
+    cancellationToken);
+
+await context.SetResultAsync(
+    new ImportResult(imported, rejected),
+    cancellationToken: cancellationToken);
+```
+
+Progress receives a monotonic sequence per action. Final results are idempotently upserted by action id. `IMuleResultsStorage` exposes `GetProgressAsync` and `GetResultAsync` for application reads. The EF package composes its model through Mule's DbContext options interceptor, shares the host transaction, and exposes `ConfigureResults` and `ConfigureProgress`; the application does not modify `OnModelCreating` manually.
+
+## Execution Plans
+
+`Mule.DurableActions.ExecutionPlans` coordinates existing Mule actions as an acyclic dependency graph. It does not introduce another handler model: every step is a normal `ActionKey` plus payload, and execution still uses the configured lanes, retries, governance, payload pipeline, telemetry, results, and storage provider.
+
+```csharp
+services.AddMule(mule => mule
+    .UseEntityFrameworkCore<AppDbContext>()
+    .UseExecutionPlans(options =>
+    {
+        options.DispatchBatchSize = 100;
+        options.DispatchLockDuration = TimeSpan.FromMinutes(1);
+        options.RecoveryInterval = TimeSpan.FromSeconds(30);
+    })
+    .UseEntityFrameworkExecutionPlans<AppDbContext>(model =>
+    {
+        model.ConfigurePlans = entity =>
+            entity.Property(x => x.CorrelationId).HasMaxLength(128);
+        model.ConfigureSteps = entity =>
+            entity.Property(x => x.Lane).HasMaxLength(64);
+    })
+    .AddActionsFromAssemblyContaining<ValidatePaymentAction>());
+```
+
+Start a plan with typed plan and step keys:
+
+```csharp
+var validate = ExecutionPlanStepKey.From("validate");
+var reserve = ExecutionPlanStepKey.From("reserve");
+var capture = ExecutionPlanStepKey.From("capture");
+
+var planId = await plans.StartAsync(
+    ExecutionPlanKey.From("payments.checkout.v1"),
+    plan => plan
+        .Step(validate, PaymentActions.Validate, request)
+        .Step(reserve, PaymentActions.Reserve, request, validate)
+        .Step(
+            capture,
+            PaymentActions.Capture,
+            request,
+            options => options.Lane = "payments",
+            reserve),
+    options =>
+    {
+        options.CorrelationId = request.OrderId;
+        options.Tenant = TenantKey.From(request.Tenant);
+        options.Resource = ResourceKey.From(request.OrderId);
+        options.FailureMode = MuleExecutionPlanFailureMode.FailPlan;
+    },
+    cancellationToken);
+```
+
+The builder rejects duplicate, missing, or cyclic dependencies before persistence. Ready steps are claimed in batches with leases and optimistic concurrency, so replicas can recover and advance the same plan without intentionally dispatching a step twice. Each step uses a deterministic deduplication key, and startup recovery reconciles already-enqueued actions before claiming more work.
+
+`FailPlan` skips remaining work after a terminal failure. `ContinueIndependentBranches` keeps branches that do not depend on the failed step eligible. `IMuleExecutionPlanClient.GetAsync` returns the durable plan and step snapshot; `CancelAsync` cancels pending steps and requests cancellation for actions already enqueued. Add a migration after enabling EF storage; the host can customize both entity mappings without provider-specific SQL.
+
 ## Scheduling
 
 `Mule.DurableActions.Scheduling` adds durable one-time and recurring tasks without replacing the action engine. The scheduler persists a task occurrence, materializes it as an internal Mule action, and delegates locking, lanes, retries, execution, and recovery to the existing Mule runtime.
@@ -1457,7 +1721,7 @@ builder.Services.AddMule(mule => mule
             ServiceId = ServiceId.From("billing-api"),
             Environment = EnvironmentId.From("production"),
             InstanceId = InstanceId.From(Environment.MachineName),
-            ApplicationVersion = "3.0.0",
+            ApplicationVersion = "4.0.0",
             Capabilities = ["cancel", "replay", "local"]
         };
     }, agent => agent
@@ -1506,7 +1770,7 @@ builder.Services.AddMule(mule => mule
             ServiceId = ServiceId.From("billing-api"),
             Environment = EnvironmentId.From("production"),
             InstanceId = InstanceId.From(Environment.MachineName),
-            ApplicationVersion = "3.0.0",
+            ApplicationVersion = "4.0.0",
             Capabilities = ["cancel", "replay", "grpc"]
         };
         options.BatchSize = 256;
@@ -1519,6 +1783,77 @@ builder.Services.AddMule(mule => mule
 ```
 
 The agent reconnects after transport failures and replays journal entries that were not acknowledged. On startup, pending journal entries survive process restarts. Heartbeats expose the last acknowledged sequence, pending journal depth, and oldest pending event.
+
+### Optional Platform Modules
+
+Control Plane capabilities are composed explicitly. Installing a runtime package does not load its server projection or UI, and installing a server module does not add its Razor pages until the corresponding `Web` registration is called.
+
+```csharp
+builder.Services.AddMuleControlPlane(controlPlane => controlPlane
+    .UseEntityFrameworkCore(
+        options => options.UseSqlite("Data Source=control-plane.db"))
+    .UseWeb(options => options.RoutePrefix = "operations")
+    .UseMuleGovernance()
+    .UseMuleGovernanceWeb()
+    .UseMuleRecoveryWorkbench(options =>
+    {
+        options.MaximumPreviewSize = 500;
+        options.MaximumBatchSize = 500;
+        options.MaximumTrackedBatches = 100;
+    })
+    .UseMuleRecoveryWorkbenchWeb()
+    .UseMuleResults()
+    .UseMuleResultsWeb()
+    .UseMuleExecutionPlans()
+    .UseMuleExecutionPlansWeb());
+
+builder.Services.AddMule(mule => mule
+    .UseEntityFrameworkCore<AppDbContext>()
+    .UseGovernance(governance => governance.ConfigureDefault(policy =>
+        policy.AdaptiveConcurrency = true))
+    .UseResults()
+    .UseEntityFrameworkResults<AppDbContext>()
+    .UseExecutionPlans()
+    .UseEntityFrameworkExecutionPlans<AppDbContext>()
+    .UseControlPlaneAgent(agentOptions =>
+    {
+        agentOptions.Identity = runtimeIdentity;
+    }, agent => agent
+        .UseEntityFrameworkCoreJournal<AppDbContext>()
+        .UseMuleGovernance()
+        .UseMuleResults()
+        .UseMuleExecutionPlans()
+        .UseLocalTransport()));
+```
+
+The same module chain works with local and gRPC transports. The optional routes are:
+
+| Module | Route | Purpose |
+| --- | --- | --- |
+| Governance | `/operations/governance` | Adaptive limits, throttling, circuits, pauses, and policy commands. |
+| Recovery | `/operations/recovery` | Failure grouping, replay preview, selection, and tracked bulk recovery. |
+| Results | `/operations/results` | Final results and ordered progress for durable actions. |
+| Execution Plans | `/operations/plans` | Plan status, dependency steps, action ids, tenant, resource, and errors. |
+
+All module grids use the same Zoorce shell, AG Grid conventions, 1/3/6-hour and 1/7/30/90/120-day ranges, copy controls for identifiers and errors, and event-driven SignalR invalidation. The default range is three hours. Adding a module without its `Web` package keeps the server API and projections available with no UI assets or navigation entry.
+
+The Recovery Workbench can also be called directly:
+
+```csharp
+var preview = await recovery.PreviewAsync(new MuleRecoveryQuery(
+    SinceUtc: DateTimeOffset.UtcNow.AddHours(-3),
+    Lane: "payments",
+    Take: 200), cancellationToken);
+
+var batch = await recovery.ExecuteAsync(new MuleRecoveryBatchRequest(
+    preview.Candidates.Where(candidate => candidate.Eligible)
+        .Select(candidate => candidate.ActionId)
+        .ToArray(),
+    RequestedBy: currentUser,
+    Reason: "Provider outage resolved"), cancellationToken);
+```
+
+Preview is side-effect free. Execute schedules durable replay commands and tracks accepted, completed, failed, and rejected items under a batch ULID. Existing replay idempotency, lineage, authorization, and replica leases remain authoritative.
 
 ### Agent Options
 
@@ -1654,7 +1989,7 @@ Run a self-contained runtime and local Control Plane:
 dotnet run --project samples/Mule.ControlPlane.LocalSample/Mule.ControlPlane.LocalSample.csproj --framework net10.0
 ```
 
-Open the `/operations` URL printed by ASP.NET Core. Enqueue a sample batch with `POST /sample/enqueue?count=25`.
+Open the `/operations` URL printed by ASP.NET Core. Enqueue a sample batch with `POST /sample/enqueue?count=25`, or start a two-step durable payment plan with `POST /sample/plans/start` and inspect it under `/operations/plans`.
 
 Run the central topology in two terminals:
 

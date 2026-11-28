@@ -4,6 +4,24 @@ All notable changes to Mule packages will be documented in this file.
 
 ## [Unreleased]
 
+## [v4.0.0] - 2026-11-27
+
+### Added
+
+- Added modular enqueue, execution, lifecycle, and workload metadata extension points so optional runtime capabilities compose without expanding the core handler model.
+- Added `Mule.DurableActions.Governance` with fixed and adaptive concurrency, rate limits, circuit breaking, durable capacity deferral, policy scopes for lanes, actions, tenants, and resources, runtime diagnostics, and operational overrides.
+- Added Governance Control Plane projections, commands, dashboards, policy catalogs, and event-driven UI updates for local and central deployments.
+- Added a Recovery Workbench with side-effect-free failure previews, fingerprint grouping, eligible-action selection, durable bulk replay commands, tracked batch outcomes, and an optional operations UI.
+- Added `Mule.DurableActions.Payloads` with stable contracts, versioned upcasting, SHA-256 integrity validation, AES-GCM protection, key rotation reads, and pluggable external payload storage.
+- Added `Mule.DurableActions.OpenTelemetry` with durable trace propagation, execution activities, action and workload tags, runtime metrics, and host-owned exporter configuration.
+- Added `Mule.DurableActions.MultiTenancy` and its Scheduling bridge with ambient tenant and resource propagation, enqueue and execution authorization, durable context snapshots, and isolated scheduled work.
+- Added `Mule.DurableActions.Results` with ordered progress checkpoints, idempotent final results, lifecycle publication controls, provider-neutral EF Core persistence, Control Plane projections, and an optional result explorer UI.
+- Added `Mule.DurableActions.ExecutionPlans` with typed DAG and step keys, dependency validation, batched ready-step claims, deterministic dispatch deduplication, startup reconciliation, cancellation, configurable branch failure behavior, and payload-pipeline integration.
+- Added provider-neutral EF Core execution-plan persistence with optimistic multi-replica leases, host model customization, and automatic DbContext model composition without manual `OnModelCreating` changes.
+- Added Execution Plans Control Plane capabilities, local and central projections, AG Grid plan catalog, dependency inspector, copy controls, scoped filters, and event-driven invalidation.
+- Added optional module composition for Governance, Recovery, Results, and Execution Plans so server projections and Razor UI assets load only when explicitly registered.
+- Added local Control Plane sample flows for multi-tenant results and two-step execution plans, focused unit and integration suites with 100% line and branch coverage for the new packages, full-solution validation, and an Execution Plans API benchmark.
+
 ## [v3.1.0] - 2026-11-27
 
 ### Added
