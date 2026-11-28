@@ -17,5 +17,7 @@ public enum ControlPlaneEventKind
     ReplayFailed = 12,
     ActionProgress = 13,
     ActionResult = 14,
+    ExecutionPlanChanged = 15,
+    ExecutionPlanStepChanged = 16,
     Extension = 100
 }

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Mule.DurableActions.ExecutionPlans.ControlPlane</PackageId>
+    <Title>Mule Execution Plans Control Plane</Title>
+    <PackageType>Dependency</PackageType>
+    <Description>Control Plane projections and runtime capability integration for Mule execution plans.</Description>
+    <PackageTags>$(PackageTags);execution-plans;control-plane;operations;dag</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Mule.ExecutionPlans\Mule.ExecutionPlans.csproj" />
+    <ProjectReference Include="..\Mule.ControlPlane.Agent\Mule.ControlPlane.Agent.csproj" />
+    <ProjectReference Include="..\Mule.ControlPlane.Server\Mule.ControlPlane.Server.csproj" />
+  </ItemGroup>
+</Project>
