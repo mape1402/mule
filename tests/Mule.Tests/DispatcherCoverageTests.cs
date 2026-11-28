@@ -524,6 +524,14 @@ public sealed class DispatcherCoverageTests
             new DispatcherFixture(configuredSettings, configuredScheduledStorage).Create(),
             "CleanCompletedOnScheduleAsync",
             configuredScheduledCancellation.Token);
+
+        using var configuredWaitCancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(25));
+        await InvokeAsync(
+            new DispatcherFixture(
+                configuredSettings,
+                new ScriptedStorage { CleanupPartitions = [] }).Create(),
+            "CleanCompletedOnScheduleAsync",
+            configuredWaitCancellation.Token);
     }
 
     [Fact]
