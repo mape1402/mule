@@ -36,7 +36,7 @@ on:
 env:
   CHANGELOG_PATH: CHANGELOG.md
   CONFIGURATION: Release
-  COVERAGE_MINIMUM: '99.0'
+  COVERAGE_MINIMUM: '100.0'
   COVERAGE_OUTPUT: ./artifacts/coverage
   COVERAGE_REPORT: ./artifacts/coverage-report
   DOTNET_TARGET: .
