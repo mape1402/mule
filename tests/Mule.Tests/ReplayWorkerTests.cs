@@ -168,6 +168,29 @@ public sealed class ReplayWorkerTests
             CancellationToken.None);
     }
 
+    [Fact]
+    public async Task Worker_Should_Propagate_Host_Cancellation_From_Claims_And_Materialization()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        var claimStorage = new WorkerStorage { CancelClaims = true };
+        using var claimProvider = CreateProvider(claimStorage);
+        var claimWorker = CreateWorker(claimProvider, new MuleSettings());
+        await InvokePrivate<Task>(claimWorker, "ProcessSafelyAsync", cancellation.Token);
+
+        var materializationStorage = new WorkerStorage { CancelMaterialization = true };
+        using var materializationProvider = CreateProvider(materializationStorage);
+        var materializationWorker = CreateWorker(materializationProvider, new MuleSettings());
+        var processing = InvokePrivate<ValueTask>(
+            materializationWorker,
+            "ProcessClaimAsync",
+            CreateClaim(),
+            cancellation.Token);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => processing.AsTask());
+    }
+
     private static ServiceProvider CreateProvider(IMuleReplayStorage storage)
         => new ServiceCollection()
             .AddSingleton(storage)
@@ -249,6 +272,10 @@ public sealed class ReplayWorkerTests
 
         public int ClaimErrorCount { get; set; }
 
+        public bool CancelClaims { get; set; }
+
+        public bool CancelMaterialization { get; set; }
+
         public DateTimeOffset? NextDueOnUtc { get; set; }
 
         public Exception MaterializationError { get; set; }
@@ -270,6 +297,8 @@ public sealed class ReplayWorkerTests
             CancellationToken cancellationToken = default)
         {
             ClaimCalls++;
+            if (CancelClaims)
+                throw new OperationCanceledException(cancellationToken);
             if (ClaimErrorCount-- > 0)
                 throw new InvalidOperationException("claim");
 
@@ -294,6 +323,8 @@ public sealed class ReplayWorkerTests
             CancellationToken cancellationToken = default)
         {
             MaterializeCalls++;
+            if (CancelMaterialization)
+                throw new OperationCanceledException(cancellationToken);
             if (MaterializationError != null)
                 throw MaterializationError;
 
