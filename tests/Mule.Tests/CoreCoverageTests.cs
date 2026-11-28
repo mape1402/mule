@@ -12,6 +12,7 @@ using Mule.Configuration;
 using Mule.Diagnostics;
 using Mule.Dispatching;
 using Mule.Enqueue;
+using Mule.Execution;
 using Mule.Lifecycle;
 using NSubstitute;
 
@@ -135,7 +136,57 @@ public sealed class CoreCoverageTests
         Assert.Equal(action.ConcurrencyToken, projection.ExpectedConcurrencyToken);
         Assert.Equal(projectionToken, projection.ProjectionToken);
         Assert.NotEqual(Ulid.Empty, new MuleActionStateProjection(action, null).ProjectionToken);
+        Assert.Equal(projectionToken, (projection with { }).ProjectionToken);
         Assert.Throws<ArgumentNullException>(() => new MuleActionStateProjection(null, null));
+    }
+
+    [Fact]
+    public async Task Default_Contracts_And_Lifecycle_Composition_Should_Remain_Backward_Compatible()
+    {
+        IMuleDispatchQueue queue = new LegacyDispatchQueue();
+        IMuleStorage storage = new RecordingStorage();
+        var lifecycleEvent = new MuleLifecycleEvent
+        {
+            Kind = MuleLifecycleEventKind.ActionCreated,
+            ActionId = Ulid.NewUlid(),
+            ActionKey = Key,
+            Lane = MuleSettings.DefaultLane,
+            OccurredOnUtc = DateTimeOffset.UtcNow
+        };
+        var subscriber = Substitute.For<IMuleLifecycleSubscriber>();
+
+        Assert.False(queue.TryEnqueue(Ulid.NewUlid(), MuleSettings.DefaultLane));
+        Assert.False((bool)typeof(IMuleDispatchQueue)
+            .GetMethod(nameof(IMuleDispatchQueue.TryEnqueue))
+            .Invoke(queue, [Ulid.NewUlid(), MuleSettings.DefaultLane]));
+        Assert.Empty(await storage.ReadPendingLanesAsync(TimeSpan.FromMinutes(1), DateTimeOffset.UtcNow));
+        await new CompositeMuleLifecycleObserver(null).OnEventAsync(lifecycleEvent);
+        await new CompositeMuleLifecycleObserver([subscriber]).OnEventAsync(lifecycleEvent);
+
+        await subscriber.Received(1).OnEventAsync(lifecycleEvent, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void Execution_Filter_Context_Should_Expose_Empty_And_Deferred_State()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var context = new MuleExecutionFilterContext(new DurableAction(), services);
+
+        Assert.False(context.IsDeferred);
+        Assert.Null(context.DeferredUntilUtc);
+        Assert.Null(context.DeferralReason);
+        Assert.Throws<ArgumentException>(() => context.DeferUntil(default, DeferralReason.From("invalid-date")));
+        Assert.Throws<ArgumentException>(() => context.DeferUntil(DateTimeOffset.UtcNow, default));
+
+        var dueOnUtc = DateTimeOffset.UtcNow.AddMinutes(1);
+        var reason = DeferralReason.From("capacity");
+        context.DeferUntil(dueOnUtc, reason);
+
+        Assert.True(context.IsDeferred);
+        Assert.Equal(dueOnUtc, context.DeferredUntilUtc);
+        Assert.Equal(reason, context.DeferralReason);
+        Assert.Throws<ArgumentNullException>(() => new MuleExecutionFilterContext(null, services));
+        Assert.Throws<ArgumentNullException>(() => new MuleExecutionFilterContext(new DurableAction(), null));
     }
 
     [Fact]
@@ -303,6 +354,17 @@ public sealed class CoreCoverageTests
             typeof(Payload));
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await missingMethodHandler.ExecuteAsync(action, services, CancellationToken.None));
+
+        var payloadPipeline = Substitute.For<IMulePayloadPipeline>();
+        payloadPipeline.DeserializeAsync(action, typeof(Payload), Arg.Any<CancellationToken>())
+            .Returns(new Payload("pipeline"));
+        using var pipelineServices = new ServiceCollection()
+            .AddSingleton(payloadPipeline)
+            .AddSingleton<IMulePayloadPipeline>(payloadPipeline)
+            .AddSingleton(new ServiceActionProbe())
+            .BuildServiceProvider();
+        await serviceHandler.ExecuteAsync(action, pipelineServices, CancellationToken.None);
+        Assert.Equal(["pipeline"], pipelineServices.GetRequiredService<ServiceActionProbe>().Values);
     }
 
     [Fact]
@@ -749,6 +811,7 @@ public sealed class CoreCoverageTests
         var storage = new RecordingStorage();
         var registry = new MuleActionRegistry();
         var probe = new ServiceActionProbe();
+        var filter = new RecordingExecutionFilter();
         registry.Add(new MuleActionHandler<ServiceActionProbe, Payload>(
             Key,
             (service, context, _) =>
@@ -760,6 +823,7 @@ public sealed class CoreCoverageTests
             .AddSingleton<IMuleStorage>(storage)
             .AddSingleton(registry)
             .AddSingleton(probe)
+            .AddSingleton<IMuleExecutionFilter>(filter)
             .AddSingleton<IMuleSerializer, JsonMuleSerializer>()
             .BuildServiceProvider();
         var signal = new MuleSchedulerSignal();
@@ -801,6 +865,7 @@ public sealed class CoreCoverageTests
         await running.CancelAsync();
 
         Assert.Contains("completed", probe.Values);
+        Assert.Equal(1, filter.Calls);
     }
 
     [Fact]
@@ -1054,6 +1119,37 @@ public sealed class CoreCoverageTests
             Notifications.Add((actionId, lane));
             return ValueTask.CompletedTask;
         }
+    }
+
+    private sealed class RecordingExecutionFilter : IMuleExecutionFilter
+    {
+        public int Calls { get; private set; }
+
+        public async ValueTask ExecuteAsync(
+            MuleExecutionFilterContext context,
+            MuleExecutionDelegate next,
+            CancellationToken cancellationToken)
+        {
+            Calls++;
+            await next(cancellationToken);
+        }
+    }
+
+    private sealed class LegacyDispatchQueue : IMuleDispatchQueue
+    {
+        public ValueTask EnqueueAsync(Ulid actionId, string lane, CancellationToken cancellationToken = default)
+            => ValueTask.CompletedTask;
+
+        public ValueTask<MuleDispatchItem> DequeueAsync(CancellationToken cancellationToken = default)
+            => ValueTask.FromException<MuleDispatchItem>(new NotSupportedException());
+
+        public ValueTask<MuleDispatchItem> DequeueAsync(string lane, CancellationToken cancellationToken = default)
+            => ValueTask.FromException<MuleDispatchItem>(new NotSupportedException());
+
+        public ValueTask<MuleDispatchItem> DequeueUnassignedAsync(
+            IReadOnlyCollection<string> assignedLanes,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromException<MuleDispatchItem>(new NotSupportedException());
     }
 
     private sealed class RecordingStorage : IMuleStorage

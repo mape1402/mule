@@ -19,6 +19,15 @@ public sealed class DispatcherCoverageTests
     {
         var fixture = new DispatcherFixture(new MuleSettings());
 
+        Assert.NotNull(new MuleDispatcherHostedService(
+            fixture.ScopeFactory,
+            fixture.Queue,
+            fixture.Executor,
+            fixture.Signal,
+            fixture.Settings,
+            fixture.Metrics,
+            fixture.Logger));
+
         Assert.Throws<ArgumentNullException>(() => new MuleDispatcherHostedService(null, fixture.Queue, fixture.Executor, fixture.Signal, fixture.Settings, fixture.Metrics, fixture.Logger));
         Assert.Throws<ArgumentNullException>(() => new MuleDispatcherHostedService(fixture.ScopeFactory, null, fixture.Executor, fixture.Signal, fixture.Settings, fixture.Metrics, fixture.Logger));
         Assert.Throws<ArgumentNullException>(() => new MuleDispatcherHostedService(fixture.ScopeFactory, fixture.Queue, null, fixture.Signal, fixture.Settings, fixture.Metrics, fixture.Logger));
@@ -481,6 +490,40 @@ public sealed class DispatcherCoverageTests
             new DispatcherFixture(settings, scheduledCleanupStorage).Create(),
             "CleanCompletedOnScheduleAsync",
             scheduledCleanupCancellation.Token);
+
+        var configuredSettings = new MuleSettings();
+        configuredSettings.Cleanup.IsConfigured = true;
+        new Mule.Configuration.MuleCleanupBuilder(configuredSettings.Cleanup)
+            .Scheduled()
+            .Retain(DurableActionStatus.Completed, TimeSpan.Zero);
+        var duePartition = new MuleCleanupPartition(
+            MuleSettings.DefaultLane,
+            DurableActionStatus.Completed,
+            DateTimeOffset.UtcNow.AddDays(-1));
+
+        using var configuredPollingCancellation = new CancellationTokenSource();
+        var configuredPollingStorage = new ScriptedStorage { CleanupPartitions = [duePartition] };
+        configuredPollingStorage.AdvancedCleanHandler = _ =>
+        {
+            configuredPollingCancellation.Cancel();
+            throw new OperationCanceledException(configuredPollingCancellation.Token);
+        };
+        await InvokeAsync(
+            new DispatcherFixture(configuredSettings, configuredPollingStorage).Create(),
+            "CleanCompletedByPollingAsync",
+            configuredPollingCancellation.Token);
+
+        using var configuredScheduledCancellation = new CancellationTokenSource();
+        var configuredScheduledStorage = new ScriptedStorage { CleanupPartitions = [duePartition] };
+        configuredScheduledStorage.AdvancedCleanHandler = _ =>
+        {
+            configuredScheduledCancellation.Cancel();
+            throw new OperationCanceledException(configuredScheduledCancellation.Token);
+        };
+        await InvokeAsync(
+            new DispatcherFixture(configuredSettings, configuredScheduledStorage).Create(),
+            "CleanCompletedOnScheduleAsync",
+            configuredScheduledCancellation.Token);
     }
 
     [Fact]
