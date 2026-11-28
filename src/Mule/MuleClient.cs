@@ -135,7 +135,7 @@ internal sealed class MuleClient : IMuleClient
             Tenant = options.Tenant,
             Resource = options.Resource,
             DeadlineOnUtc = options.DeadlineOnUtc,
-            Metadata = metadata.Count == 0 ? null : JsonSerializer.Serialize(metadata),
+            Metadata = JsonSerializer.Serialize(metadata),
             CorrelationId = options.CorrelationId,
             DeduplicationKey = options.DeduplicationKey,
             Status = DurableActionStatus.Pending,
