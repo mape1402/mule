@@ -33,6 +33,7 @@
     <None Include="../../README.md" Pack="true" Visible="false" PackagePath="" />
     <None Include="../../assets/icon.png" Pack="true" Visible="false" PackagePath="" />
     <None Include="../../assets/readme-hero.png" Pack="true" Visible="false" PackagePath="assets/" />
+    <None Include="../../assets/readme-platform-v4.png" Pack="true" Visible="false" PackagePath="assets/" />
     <None Include="../../assets/control-plane-overview.png" Pack="true" Visible="false" PackagePath="assets/" />
   </ItemGroup>
 
