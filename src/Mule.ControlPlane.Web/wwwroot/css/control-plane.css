@@ -416,33 +416,46 @@
     display: inline-flex;
     width: max-content;
     align-items: center;
-    min-height: 1.4rem;
-    padding: 0 .5rem;
-    border: 1px solid var(--z-border, #d6e2dc);
-    border-radius: 999px;
-    background: var(--z-subtle, #edf3f0);
+    min-height: 1.25rem;
+    gap: .38rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
     color: var(--z-muted, #52675e);
-    font-size: .7rem;
-    font-weight: 600;
+    font-size: .68rem;
+    font-weight: 650;
+}
+
+.mcp-status::before {
+    width: .4rem;
+    height: .4rem;
+    flex: 0 0 .4rem;
+    border-radius: 50%;
+    background: var(--mcp-status-color, currentColor);
+    content: "";
 }
 
 .mcp-status[data-status="completed"] {
-    border-color: color-mix(in srgb, #16845b 40%, transparent);
-    background: color-mix(in srgb, #16845b 12%, transparent);
+    --mcp-status-color: #16845b;
     color: #0f6b49;
 }
 
-.mcp-status[data-status="failed"] {
-    border-color: color-mix(in srgb, var(--z-danger, #b42318) 40%, transparent);
-    background: color-mix(in srgb, var(--z-danger, #b42318) 10%, transparent);
+.mcp-status[data-status="failed"],
+.mcp-status[data-status="cancelled"],
+.mcp-status[data-status="rejected"] {
+    --mcp-status-color: var(--z-danger, #b42318);
     color: var(--z-danger, #b42318);
 }
 
 .mcp-status[data-status="pending"],
 .mcp-status[data-status="locked"] {
-    border-color: color-mix(in srgb, #b7791f 45%, transparent);
-    background: color-mix(in srgb, #b7791f 11%, transparent);
+    --mcp-status-color: #b7791f;
     color: #8a5b12;
+}
+
+.mcp-status[data-status="replayed"] {
+    --mcp-status-color: var(--mule-primary, #7653b6);
+    color: var(--mule-primary, #7653b6);
 }
 
 .mcp-error {
@@ -693,5 +706,287 @@
 
     .mcp-inspector dl {
         grid-template-columns: 6rem minmax(0, 1fr);
+    }
+}
+
+/* Mule owns the product language. Zoorce supplies the shell, not demo copy. */
+.z-topbar .z-eyebrow,
+.z-sidebar .z-brand-copy small,
+.z-sidebar .z-sidebar-footer {
+    display: none;
+}
+
+.z-topbar-context {
+    justify-content: center;
+}
+
+.z-topbar-title {
+    font-size: .92rem;
+    font-weight: 720;
+}
+
+.z-sidebar {
+    border-right-color: color-mix(in srgb, var(--z-border, #d8d2e3) 82%, transparent);
+    background: color-mix(in srgb, var(--z-surface, #fff) 96%, var(--z-text, #211d28));
+}
+
+.z-sidebar-brand,
+.z-topbar {
+    background: var(--z-surface, #fff);
+}
+
+.z-sidebar-brand {
+    border-bottom: 1px solid var(--z-border, #d8d2e3);
+}
+
+.z-nav-label {
+    color: var(--z-muted, #665e72);
+    font-size: .64rem;
+    letter-spacing: .08em;
+}
+
+.z-main {
+    background: color-mix(in srgb, var(--z-surface, #fff) 97%, var(--z-text, #211d28));
+}
+
+:is(.mule-governance, .mule-recovery, .mule-results, .mule-plans) {
+    --mule-surface: var(--z-surface, #fff);
+    --mule-subtle: color-mix(in srgb, var(--z-surface, #fff) 93%, var(--z-primary, #7557a8));
+    --mule-canvas: color-mix(in srgb, var(--z-surface, #fff) 97%, var(--z-text, #211d28));
+    --mule-text: var(--z-text, #211d28);
+    --mule-muted: var(--z-muted, #665e72);
+    --mule-border: var(--z-border, #ded9e7);
+    --mule-primary: var(--z-primary, #7557a8);
+    box-sizing: border-box;
+    min-width: 0;
+    color: var(--mule-text);
+}
+
+:is(.mule-governance, .mule-recovery, .mule-results, .mule-plans) *,
+:is(.mule-governance, .mule-recovery, .mule-results, .mule-plans) *::before,
+:is(.mule-governance, .mule-recovery, .mule-results, .mule-plans) *::after {
+    box-sizing: border-box;
+}
+
+.mule-view-toolbar {
+    display: flex;
+    min-width: 0;
+    min-height: 32px;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+}
+
+.mule-view-signal {
+    display: inline-flex;
+    min-width: 0;
+    align-items: center;
+    gap: .5rem;
+    color: var(--mule-muted);
+    font-size: .72rem;
+}
+
+.mule-view-signal::before {
+    width: .45rem;
+    height: .45rem;
+    flex: 0 0 .45rem;
+    border-radius: 50%;
+    background: var(--z-success, #16845b);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--z-success, #16845b) 12%, transparent);
+    content: "";
+}
+
+.mule-view-signal strong {
+    color: var(--mule-text);
+    font-size: .74rem;
+}
+
+.mule-view-signal span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mule-grid-surface {
+    display: grid;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    overflow: hidden;
+    border: 1px solid var(--mule-border);
+    border-radius: 8px;
+    background: var(--mule-surface);
+}
+
+.mule-grid-commandbar {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    min-height: 48px;
+    align-items: center;
+    gap: .5rem;
+    padding: .45rem .55rem;
+    border-bottom: 1px solid var(--mule-border);
+    background: var(--mule-surface);
+}
+
+.mule-search-box {
+    display: flex;
+    width: min(24rem, 36vw);
+    min-width: 13rem;
+    height: 34px;
+    align-items: center;
+    gap: .5rem;
+    padding: 0 .65rem;
+    border: 1px solid var(--mule-border);
+    border-radius: 6px;
+    background: var(--mule-canvas);
+    color: var(--mule-muted);
+}
+
+.mule-search-box:focus-within {
+    border-color: color-mix(in srgb, var(--mule-primary) 55%, var(--mule-border));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--mule-primary) 10%, transparent);
+}
+
+.mule-search-box input {
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--mule-text);
+    font-size: .73rem;
+}
+
+.mule-search-box input::placeholder {
+    color: var(--mule-muted);
+}
+
+.mule-commandbar-end {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: .4rem;
+    margin-left: auto;
+}
+
+.mule-commandbar-end [data-feedback] {
+    max-width: 20rem;
+    overflow: hidden;
+    color: var(--mule-muted);
+    font-size: .68rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mule-commandbar-end [data-feedback].danger {
+    color: var(--z-danger, #b42318);
+}
+
+.mule-icon-button {
+    display: inline-grid;
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--mule-border);
+    border-radius: 6px;
+    background: var(--mule-surface);
+    color: var(--mule-muted);
+    cursor: pointer;
+}
+
+.mule-icon-button:hover,
+.mule-icon-button:focus-visible {
+    border-color: var(--mule-primary);
+    color: var(--mule-primary);
+    outline: 0;
+}
+
+.mule-grid-footer {
+    display: flex;
+    min-height: 30px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0 .7rem;
+    border-top: 1px solid var(--mule-border);
+    background: color-mix(in srgb, var(--mule-surface) 96%, var(--mule-primary));
+    color: var(--mule-muted);
+    font-size: .65rem;
+}
+
+.mule-live-state {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+}
+
+.mule-live-state i {
+    width: .4rem;
+    height: .4rem;
+    border-radius: 50%;
+    background: var(--z-success, #16845b);
+}
+
+.mule-eyebrow {
+    color: var(--mule-primary);
+    font-size: .62rem;
+    font-weight: 780;
+    text-transform: uppercase;
+}
+
+:is(#muleRecoveryGrid, #muleGovernanceGrid),
+:is(#muleRecoveryGrid, #muleGovernanceGrid) .ag-root-wrapper {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    color-scheme: light;
+    --ag-font-family: Inter, "Segoe UI", sans-serif;
+    --ag-font-size: 11px;
+    --ag-border-color: var(--mule-border);
+    --ag-background-color: var(--mule-surface);
+    --ag-foreground-color: var(--mule-text);
+    --ag-header-background-color: var(--mule-subtle);
+    --ag-header-foreground-color: var(--mule-muted);
+    --ag-odd-row-background-color: color-mix(in srgb, var(--mule-surface) 97%, var(--mule-primary));
+    --ag-row-hover-color: color-mix(in srgb, var(--mule-primary) 6%, var(--mule-surface));
+    --ag-selected-row-background-color: color-mix(in srgb, var(--mule-primary) 10%, var(--mule-surface));
+    --ag-accent-color: var(--mule-primary);
+    --ag-wrapper-border-radius: 0;
+}
+
+:root[data-zoorce-theme="dark"] :is(#muleRecoveryGrid, #muleGovernanceGrid),
+:root[data-zoorce-theme="dark"] :is(#muleRecoveryGrid, #muleGovernanceGrid) .ag-root-wrapper {
+    color-scheme: dark;
+}
+
+:is(#muleRecoveryGrid, #muleGovernanceGrid) .ag-root-wrapper {
+    border: 0;
+}
+
+:is(#muleRecoveryGrid, #muleGovernanceGrid) .ag-cell {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    overflow: hidden;
+}
+
+@media (max-width: 760px) {
+    .mule-view-toolbar {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .mule-grid-commandbar {
+        flex-wrap: wrap;
+    }
+
+    .mule-search-box {
+        width: 100%;
     }
 }

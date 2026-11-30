@@ -131,18 +131,25 @@
                 data: points.map(point => point[key])
             }))
         } : emptyOption(colors, 'No scheduling activity during the selected period'), { notMerge: true });
+        const statusTotal = (data.pendingOccurrences || 0) + (data.runningOccurrences || 0)
+            + (data.completedOccurrences || 0) + (data.failedOccurrences || 0);
         status.setOption({
             animationDuration: 250,
             color: ['#d39b2a', color('--z-primary', '#7c3aed'), '#16845b', color('--z-danger', '#c12c3f')],
             textStyle: { color: text() },
             tooltip: { trigger: 'item' },
-            legend: { bottom: 0, textStyle: { color: muted() } },
+            title: {
+                text: statusTotal.toLocaleString(), subtext: 'Executions', left: 'center', top: '37%',
+                textStyle: { color: text(), fontSize: 19, fontWeight: 700 },
+                subtextStyle: { color: muted(), fontSize: 9 }
+            },
+            legend: { bottom: 0, icon: 'roundRect', itemWidth: 12, itemHeight: 7, textStyle: { color: muted(), fontSize: 9 } },
             series: [{
                 type: 'pie',
                 radius: ['48%', '72%'],
                 center: ['50%', '45%'],
-                avoidLabelOverlap: true,
-                label: { color: text(), formatter: '{b}\n{c}' },
+                label: { show: false },
+                emphasis: { label: { show: false }, scaleSize: 5 },
                 itemStyle: { borderColor: color('--z-surface', '#fff'), borderWidth: 2 },
                 data: [
                     { name: 'Pending', value: data.pendingOccurrences || 0 },

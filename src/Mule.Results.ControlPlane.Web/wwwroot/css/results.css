@@ -30,8 +30,11 @@ body:has(.mule-results) { overflow: hidden; }
 .mule-results-progress > div { width: 70px; height: 5px; overflow: hidden; border-radius: 3px; background: var(--subtle); }
 .mule-results-progress i { display: block; height: 100%; background: var(--primary); }
 .mule-results-progress span { color: var(--muted); font-size: 9px; }
-.mule-results-status { display: inline-flex; padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px; color: var(--muted); font-size: 9px; font-weight: 700; }
-.mule-results-status.done { border-color: color-mix(in srgb, var(--primary) 35%, var(--border)); background: color-mix(in srgb, var(--primary) 9%, var(--surface)); color: var(--primary); }
+.mule-results-status { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 9px; font-weight: 700; }
+.mule-results-status::before { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: currentColor; content: ""; }
+.mule-results-status.done { color: var(--primary); }
+.mule-results-status.waiting { color: #8a5b12; }
+.mule-results-status.missing { color: var(--muted); }
 .mule-results-inspector { display: grid; min-width: 0; min-height: 0; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; border-left: 1px solid var(--border); opacity: 0; }
 .inspector-open .mule-results-inspector { opacity: 1; }
 .mule-results-inspector > header { display: flex; min-width: 0; align-items: flex-start; justify-content: space-between; padding: 13px; border-bottom: 1px solid var(--border); }
@@ -47,6 +50,7 @@ body:has(.mule-results) { overflow: hidden; }
 .mule-results-section-title h3 { margin: 0; font-size: 11px; }
 .mule-results-section-title span { color: var(--muted); font-size: 9px; }
 .mule-results-inspector pre { max-height: 210px; overflow: auto; padding: 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--canvas); color: var(--text); font-size: 9px; white-space: pre-wrap; word-break: break-word; }
+.mule-results-output-empty { margin: 8px 0 0; padding: 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--canvas); color: var(--muted); font-size: 9px; line-height: 1.45; }
 .mule-results-inspector ol { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
 .mule-results-inspector li { padding: 8px; border-left: 2px solid var(--primary); background: var(--canvas); }
 .mule-results-inspector li > div { display: flex; justify-content: space-between; gap: 8px; font-size: 9px; }

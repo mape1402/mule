@@ -33,7 +33,8 @@ public sealed class MuleResultsControlPlaneWebTests
         var html = await page.Content.ReadAsStringAsync();
         Assert.Contains("data-mule-results", html);
         Assert.Contains("data-hours=\"3\"", html);
-        Assert.Contains("Action results and progress", html);
+        Assert.Contains("Action progress and outputs", html);
+        Assert.Contains("Progress &amp; outputs", html);
 
         var rows = await client.GetFromJsonAsync<JsonElement>(
             "/operations/results?handler=List&hours=3&search=orders&tenant=north&resource=invoice-42");
@@ -42,11 +43,13 @@ public sealed class MuleResultsControlPlaneWebTests
         Assert.Equal("orders", row.GetProperty("serviceId").GetString());
         Assert.Equal("orders-1", row.GetProperty("instanceId").GetString());
         Assert.Equal("north", row.GetProperty("tenant").GetString());
+        Assert.Equal("Completed", row.GetProperty("status").GetString());
         Assert.True(row.GetProperty("hasResult").GetBoolean());
 
         var details = await client.GetFromJsonAsync<JsonElement>(
             $"/operations/results?handler=Details&actionId={actionId}");
         Assert.Equal("invoice.result", details.GetProperty("result").GetProperty("payloadType").GetString());
+        Assert.Equal("Completed", details.GetProperty("action").GetProperty("status").GetString());
         Assert.Single(details.GetProperty("progress").EnumerateArray());
         Assert.Empty((await client.GetFromJsonAsync<JsonElement>(
             "/operations/results?handler=List&hours=3&tenant=south")).EnumerateArray());
@@ -129,6 +132,11 @@ public sealed class MuleResultsControlPlaneWebTests
         Assert.Contains("mule:control-plane:changed", script);
         Assert.Contains("new MutationObserver", script);
         Assert.Contains("let range = { unit: 'hours', value: 3 }", script);
+        Assert.Contains("statusCell", script);
+        Assert.Contains("Awaiting output", script);
+        Assert.Contains("Not produced", script);
+        Assert.Contains("The action failed before publishing an output.", script);
+        Assert.Contains("grid.setColumnsVisible(['tenant', 'updatedOnUtc'], false)", script);
         Assert.DoesNotContain("setInterval", script);
         Assert.Contains("height:calc(100dvh-var(--z-topbar-height,56px)-36px)", css);
         Assert.Contains("grid-template-rows:autominmax(0,1fr)auto", css);
@@ -172,7 +180,9 @@ public sealed class MuleResultsControlPlaneWebTests
                 new MuleActionProgressEvent(Ulid.NewUlid(), 1, 50, "Working", "invoice.progress", 1, "{\"step\":1}")),
             Envelope(actionId, 2, MuleResultsControlPlaneContracts.ActionResult,
                 new MuleActionResultEvent("invoice.result", 1, "{\"paid\":true}")),
-            Envelope(Ulid.NewUlid(), 3, MuleResultsControlPlaneContracts.ActionProgress,
+            Envelope(actionId, 3, Lifecycle(ControlPlaneEventKind.ActionCompleted), new { },
+                kind: ControlPlaneEventKind.ActionCompleted),
+            Envelope(Ulid.NewUlid(), 4, MuleResultsControlPlaneContracts.ActionProgress,
                 new MuleActionProgressEvent(Ulid.NewUlid(), 1, null, null, "background.progress", 1, null),
                 new Dictionary<string, string>())
         ]);
@@ -184,9 +194,10 @@ public sealed class MuleResultsControlPlaneWebTests
         long sequence,
         ContractType type,
         object payload,
-        IReadOnlyDictionary<string, string> metadata = null) => new()
+        IReadOnlyDictionary<string, string> metadata = null,
+        ControlPlaneEventKind kind = ControlPlaneEventKind.Extension) => new()
     {
-        EventId = Ulid.NewUlid(), Agent = Identity(), Sequence = sequence, Kind = ControlPlaneEventKind.Extension,
+        EventId = Ulid.NewUlid(), Agent = Identity(), Sequence = sequence, Kind = kind,
         PayloadType = type, Payload = JsonSerializer.SerializeToUtf8Bytes(payload, payload.GetType(), Json),
         OccurredOnUtc = Now, ActionId = actionId, ActionKey = ActionKey.From("billing.capture.v1"), Lane = "billing",
         CorrelationId = "trace-42", Metadata = metadata ?? new Dictionary<string, string>
@@ -194,6 +205,9 @@ public sealed class MuleResultsControlPlaneWebTests
             [MuleMetadata.Tenant] = "north", [MuleMetadata.Resource] = "invoice-42"
         }
     };
+
+    private static ContractType Lifecycle(ControlPlaneEventKind kind)
+        => ContractType.From($"mule.{kind.ToString().ToLowerInvariant()}.v1");
 
     private static ControlPlaneAgentIdentity Identity() => new()
     {

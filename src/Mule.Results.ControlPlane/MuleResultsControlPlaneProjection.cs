@@ -7,12 +7,27 @@ internal sealed class MuleResultsControlPlaneProjection :
     IMuleResultsControlPlaneQueryService
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly HashSet<ContractType> ActionStatusContracts =
+    [
+        Contract(ControlPlaneEventKind.ActionCreated),
+        Contract(ControlPlaneEventKind.ExecutionStarted),
+        Contract(ControlPlaneEventKind.AttemptStarted),
+        Contract(ControlPlaneEventKind.AttemptFailed),
+        Contract(ControlPlaneEventKind.RetryScheduled),
+        Contract(ControlPlaneEventKind.ActionCompleted),
+        Contract(ControlPlaneEventKind.RetriesExhausted),
+        Contract(ControlPlaneEventKind.ActionCancelled),
+        Contract(ControlPlaneEventKind.ReplayAccepted),
+        Contract(ControlPlaneEventKind.ReplayCompleted),
+        Contract(ControlPlaneEventKind.ReplayFailed)
+    ];
     private readonly object _gate = new();
     private readonly Dictionary<string, Projection> _actions = new(StringComparer.Ordinal);
 
     public bool CanProject(ContractType eventType)
         => eventType == MuleResultsControlPlaneContracts.ActionProgress
-           || eventType == MuleResultsControlPlaneContracts.ActionResult;
+           || eventType == MuleResultsControlPlaneContracts.ActionResult
+           || ActionStatusContracts.Contains(eventType);
 
     public ValueTask ProjectAsync(ControlPlaneEventEnvelope envelope, CancellationToken cancellationToken = default)
     {
@@ -24,6 +39,8 @@ internal sealed class MuleResultsControlPlaneProjection :
             var key = Key(envelope.Agent, envelope.ActionId);
             if (!_actions.TryGetValue(key, out var projection))
             {
+                if (ActionStatusContracts.Contains(envelope.PayloadType))
+                    return ValueTask.CompletedTask;
                 projection = new Projection(envelope.Agent.ServiceId, envelope.Agent.Environment, envelope.ActionId);
                 _actions[key] = projection;
             }
@@ -33,13 +50,17 @@ internal sealed class MuleResultsControlPlaneProjection :
                 var payload = JsonSerializer.Deserialize<MuleActionProgressEvent>(envelope.Payload, Json)
                     ?? throw new InvalidOperationException("The Mule progress payload is invalid.");
                 projection.ApplyProgress(envelope.Sequence, payload);
+                projection.ApplyExecutionStatus(envelope.Sequence);
             }
             else if (envelope.PayloadType == MuleResultsControlPlaneContracts.ActionResult)
             {
                 var payload = JsonSerializer.Deserialize<MuleActionResultEvent>(envelope.Payload, Json)
                     ?? throw new InvalidOperationException("The Mule result payload is invalid.");
                 projection.ApplyResult(envelope.Sequence, payload);
+                projection.ApplyExecutionStatus(envelope.Sequence);
             }
+            else
+                projection.ApplyStatus(envelope.Sequence, envelope.Kind);
         }
         return ValueTask.CompletedTask;
     }
@@ -92,6 +113,9 @@ internal sealed class MuleResultsControlPlaneProjection :
     private static string Key(ControlPlaneAgentIdentity agent, Ulid actionId)
         => $"{agent.ServiceId.Value}\u001f{agent.Environment.Value}\u001f{actionId}";
 
+    private static ContractType Contract(ControlPlaneEventKind kind)
+        => ContractType.From($"mule.{kind.ToString().ToLowerInvariant()}.v1");
+
     private static bool Contains(string value, string search)
         => value?.Contains(search, StringComparison.OrdinalIgnoreCase) == true;
 
@@ -120,8 +144,10 @@ internal sealed class MuleResultsControlPlaneProjection :
         public TenantKey? Tenant { get; private set; }
         public ResourceKey? Resource { get; private set; }
         public long ResultSequence { get; private set; }
+        public long StatusSequence { get; private set; }
         public long EnvelopeSequence { get; private set; }
         public MuleActionResultEvent Result { get; private set; }
+        public ControlPlaneActionStatus Status { get; private set; } = ControlPlaneActionStatus.Pending;
         public DateTimeOffset UpdatedOnUtc { get; private set; }
         public List<SequencedProgress> Progress { get; } = [];
 
@@ -152,6 +178,31 @@ internal sealed class MuleResultsControlPlaneProjection :
             ResultSequence = sequence;
         }
 
+        public void ApplyExecutionStatus(long sequence)
+        {
+            if (sequence < StatusSequence) return;
+            Status = ControlPlaneActionStatus.Locked;
+            StatusSequence = sequence;
+        }
+
+        public void ApplyStatus(long sequence, ControlPlaneEventKind kind)
+        {
+            if (sequence < StatusSequence) return;
+            var status = kind switch
+            {
+                ControlPlaneEventKind.ActionCreated => ControlPlaneActionStatus.Pending,
+                ControlPlaneEventKind.ExecutionStarted or ControlPlaneEventKind.AttemptStarted => ControlPlaneActionStatus.Locked,
+                ControlPlaneEventKind.AttemptFailed or ControlPlaneEventKind.RetryScheduled => ControlPlaneActionStatus.Pending,
+                ControlPlaneEventKind.ActionCompleted or ControlPlaneEventKind.ReplayCompleted => ControlPlaneActionStatus.Completed,
+                ControlPlaneEventKind.RetriesExhausted or ControlPlaneEventKind.ReplayFailed => ControlPlaneActionStatus.Failed,
+                ControlPlaneEventKind.ActionCancelled => ControlPlaneActionStatus.Cancelled,
+                ControlPlaneEventKind.ReplayAccepted => ControlPlaneActionStatus.Replayed,
+                _ => Status
+            };
+            Status = status;
+            StatusSequence = sequence;
+        }
+
         public MuleResultActionSummary ToSummary()
         {
             var latest = Progress.LastOrDefault()?.Value;
@@ -172,6 +223,7 @@ internal sealed class MuleResultsControlPlaneProjection :
                 ResultType = Result?.PayloadType,
                 ResultVersion = Result?.PayloadVersion,
                 HasResult = Result != null,
+                Status = Status,
                 UpdatedOnUtc = UpdatedOnUtc
             };
         }
@@ -187,8 +239,10 @@ internal sealed class MuleResultsControlPlaneProjection :
                 Tenant = Tenant,
                 Resource = Resource,
                 ResultSequence = ResultSequence,
+                StatusSequence = StatusSequence,
                 EnvelopeSequence = EnvelopeSequence,
                 Result = Result,
+                Status = Status,
                 UpdatedOnUtc = UpdatedOnUtc
             };
             clone.Progress.AddRange(Progress);

@@ -240,30 +240,39 @@ body:has(.mule-catalog-reference) {
     width: fit-content;
     min-height: 20px;
     align-items: center;
-    padding: 0 7px;
-    border-radius: 999px;
-    background: var(--mule-subtle);
+    gap: 6px;
+    padding: 0;
+    background: transparent;
     color: var(--mule-muted);
     font-size: 9px;
     font-weight: 700;
 }
 
+.mule-catalog-status::before {
+    width: 6px;
+    height: 6px;
+    flex: 0 0 6px;
+    border-radius: 50%;
+    background: var(--mule-catalog-status-color, currentColor);
+    content: "";
+}
+
 .mule-catalog-status[data-status="completed"],
 .mule-catalog-status[data-status="accepted"] {
-    background: var(--z-success-soft, #dcfce7);
+    --mule-catalog-status-color: var(--z-success, #087a57);
     color: var(--z-success, #087a57);
 }
 
 .mule-catalog-status[data-status="failed"],
 .mule-catalog-status[data-status="rejected"],
 .mule-catalog-status[data-status="expired"] {
-    background: var(--z-danger-soft, #fee2e2);
+    --mule-catalog-status-color: var(--z-danger, #b42318);
     color: var(--z-danger, #b42318);
 }
 
 .mule-catalog-status[data-status="pending"],
 .mule-catalog-status[data-status="dispatched"] {
-    background: var(--z-warning-soft, #fef3c7);
+    --mule-catalog-status-color: var(--z-warning, #8a5b12);
     color: var(--z-warning, #8a5b12);
 }
 

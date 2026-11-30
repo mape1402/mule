@@ -50,7 +50,7 @@
             if (!response.ok) throw new Error();
             const data = await response.json();
             setMetric('policies', data.policies); setMetric('active', data.active); setMetric('paused', data.paused);
-            setMetric('open-circuits', data.openCircuits); setMetric('throttled', data.throttled);
+            setMetric('open-circuits', data.openCircuits); setMetric('admitted', data.admitted); setMetric('throttled', data.throttled);
             rows = data.agents.flatMap(agent => agent.policies.map(policy => ({
                 ...policy, serviceId: agent.serviceId.value || agent.serviceId, environment: agent.environment.value || agent.environment,
                 instanceId: agent.instanceId.value || agent.instanceId,
@@ -76,6 +76,23 @@
     }
 
     function renderChart(events) {
+        if (!events?.length) {
+            chart.setOption({
+                animationDuration: 180,
+                title: {
+                    text: 'No protective interventions',
+                    subtext: 'No throttling or circuit openings in this range.',
+                    left: 'center',
+                    top: '38%',
+                    textStyle: { color: color('--z-text', '#201b2a'), fontSize: 14, fontWeight: 650 },
+                    subtextStyle: { color: color('--z-muted', '#666'), fontSize: 10, lineHeight: 18 }
+                },
+                xAxis: { show: false },
+                yAxis: { show: false },
+                series: []
+            }, true);
+            return;
+        }
         const bucketMs = range.unit === 'hours' ? Math.max(5, range.value * 5) * 60000 : 86400000;
         const end = Date.now(); const start = end - (range.unit === 'hours' ? range.value * 3600000 : range.value * 86400000);
         const points = [];
@@ -88,7 +105,14 @@
         chart.setOption({
             animationDuration: 250, grid: { left: 42, right: 18, top: 34, bottom: 28 },
             tooltip: { trigger: 'axis' }, legend: { data: ['Throttled', 'Circuits opened'], textStyle: { color: color('--z-muted', '#666') } },
-            xAxis: { type: 'category', boundaryGap: false, data: points.map(x => new Date(x.time).toLocaleString([], range.unit === 'hours' ? { hour: '2-digit', minute: '2-digit' } : { month: 'short', day: 'numeric' }), axisLabel: { color: color('--z-muted', '#666') } },
+            xAxis: {
+                type: 'category',
+                boundaryGap: false,
+                data: points.map(x => new Date(x.time).toLocaleString([], range.unit === 'hours'
+                    ? { hour: '2-digit', minute: '2-digit' }
+                    : { month: 'short', day: 'numeric' })),
+                axisLabel: { color: color('--z-muted', '#666') }
+            },
             yAxis: { type: 'value', minInterval: 1, axisLabel: { color: color('--z-muted', '#666') }, splitLine: { lineStyle: { color: color('--z-border', '#ddd') } } },
             series: [
                 { name: 'Throttled', type: 'line', smooth: .2, symbol: 'none', lineStyle: { width: 2, color: color('--z-primary', '#7653b6') }, areaStyle: { opacity: .08 }, data: points.map(x => x.throttled) },

@@ -27,9 +27,10 @@ body:has(.mule-plans) { overflow: hidden; }
 .mule-plans-copy-cell { display: flex; min-width: 0; align-items: center; gap: 4px; }
 .mule-plans-copy-cell span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mule-plans-copy { width: 22px; height: 22px; flex: 0 0 auto; border: 0; }
-.mule-plans-status { display: inline-flex; padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px; color: var(--muted); font-size: 9px; font-weight: 700; }
-.mule-plans-status.completed { color: #1f7a52; border-color: color-mix(in srgb, #1f7a52 35%, var(--border)); background: color-mix(in srgb, #1f7a52 9%, var(--surface)); }
-.mule-plans-status.failed, .mule-plans-status.cancelled { color: #b43d4f; border-color: color-mix(in srgb, #b43d4f 35%, var(--border)); background: color-mix(in srgb, #b43d4f 9%, var(--surface)); }
+.mule-plans-status { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 9px; font-weight: 700; }
+.mule-plans-status::before { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: currentColor; content: ""; }
+.mule-plans-status.completed { color: #1f7a52; }
+.mule-plans-status.failed, .mule-plans-status.cancelled { color: #b43d4f; }
 .mule-plans-progress { display: flex; align-items: center; gap: 7px; }
 .mule-plans-progress > div { width: 70px; height: 5px; overflow: hidden; border-radius: 3px; background: var(--subtle); }
 .mule-plans-progress i { display: block; height: 100%; background: var(--primary); }
