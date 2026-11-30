@@ -7,6 +7,7 @@
     let range = { unit: 'hours', value: 3 };
     let timer;
     let selected;
+    let tenantVisible = false;
 
     function color(name, fallback) {
         return getComputedStyle(root).getPropertyValue(name).trim() || fallback;
@@ -32,8 +33,9 @@
             { field: 'actionKey', headerName: 'Action', pinned: 'left', minWidth: 150, flex: 1.1, cellRenderer: actionCell },
             { field: 'serviceId', headerName: 'Service / Agent', minWidth: 145, flex: 1, cellRenderer: serviceCell },
             { field: 'tenant', headerName: 'Tenant', minWidth: 110, flex: .75, cellRenderer: copyCell },
+            { field: 'status', headerName: 'Status', minWidth: 85, flex: .6, cellRenderer: statusCell },
             { field: 'latestPercent', headerName: 'Progress', minWidth: 130, flex: .9, cellRenderer: progressCell },
-            { field: 'hasResult', headerName: 'Result', minWidth: 100, flex: .7, cellRenderer: resultCell },
+            { field: 'hasResult', headerName: 'Output', minWidth: 115, flex: .8, cellRenderer: resultCell },
             { field: 'updatedOnUtc', headerName: 'Updated', minWidth: 105, flex: .7, cellRenderer: dateCell }
         ],
         defaultColDef: { sortable: true, resizable: true },
@@ -55,15 +57,16 @@
         if (resource) query.set('resource', resource);
         try {
             const response = await fetch(`${root.dataset.source}&${query}`, { headers: { Accept: 'application/json' } });
-            if (!response.ok) throw new Error('Results unavailable');
+            if (!response.ok) throw new Error('Progress and outputs unavailable');
             const rows = await response.json();
             grid.setGridOption('rowData', rows);
             root.querySelector('[data-count]').textContent = `${rows.length.toLocaleString()} ${rows.length === 1 ? 'action' : 'actions'}`;
-            grid.setColumnsVisible(['tenant'], rows.some(row => row.tenant) || Boolean(tenant));
+            tenantVisible = rows.some(row => row.tenant) || Boolean(tenant);
+            grid.setColumnsVisible(['tenant'], tenantVisible && !selected);
             fit();
         } catch {
             grid.setGridOption('rowData', []);
-            root.querySelector('[data-count]').textContent = 'Results unavailable';
+            root.querySelector('[data-count]').textContent = 'Progress and outputs unavailable';
         }
     }
 
@@ -72,6 +75,7 @@
         workspace.classList.add('inspector-open');
         inspector.removeAttribute('inert');
         inspector.setAttribute('aria-hidden', 'false');
+        grid.setColumnsVisible(['tenant', 'updatedOnUtc'], false);
         root.querySelector('[data-title]').textContent = row.actionKey;
         try {
             const response = await fetch(`${root.dataset.details}&actionId=${encodeURIComponent(row.actionId)}`);
@@ -79,9 +83,14 @@
             const details = await response.json();
             renderProperties(details.action);
             const result = details.result;
-            const resultSection = root.querySelector('[data-result-section]');
-            resultSection.hidden = !result;
-            root.querySelector('[data-result]').textContent = result?.payload || 'Payload not published';
+            const resultContent = root.querySelector('[data-result]');
+            const resultEmpty = root.querySelector('[data-result-empty]');
+            const copyResult = root.querySelector('[data-copy-result]');
+            resultContent.hidden = !result;
+            resultEmpty.hidden = Boolean(result);
+            copyResult.hidden = !result;
+            resultContent.textContent = result?.payload || 'Payload not published';
+            resultEmpty.textContent = outputLabel(details.action);
             root.querySelector('[data-progress-count]').textContent = `${details.progress.length} updates`;
             root.querySelector('[data-progress]').innerHTML = details.progress.map(item => `<li><div><strong>${escapeHtml(item.percent == null ? 'Update' : `${item.percent}%`)}</strong><span>${escapeHtml(item.message || '')}</span></div><pre>${escapeHtml(item.payload || 'Payload not published')}</pre></li>`).join('');
         } catch {
@@ -92,6 +101,7 @@
 
     function renderProperties(row) {
         const fields = [
+            ['Status', row.status, false],
             ['Action ID', row.actionId, true], ['Correlation ID', row.correlationId, true],
             ['Service', row.serviceId, false], ['Agent', row.instanceId, true],
             ['Environment', row.environment, false], ['Lane', row.lane, false],
@@ -112,6 +122,8 @@
         inspector.setAttribute('aria-hidden', 'true');
         inspector.setAttribute('inert', '');
         selected = null;
+        grid.setColumnsVisible(['tenant'], tenantVisible);
+        grid.setColumnsVisible(['updatedOnUtc'], true);
         grid.deselectAll();
         fit();
     }
@@ -142,8 +154,23 @@
         return `<div class="mule-results-progress"><div><i style="width:${Math.max(0, Math.min(100, percent || 0))}%"></i></div><span>${escapeHtml(label)}</span></div>`;
     }
 
+    function statusCell(params) {
+        const status = params.value || 'Unknown';
+        return `<span class="mcp-status" data-status="${escapeHtml(status.toLowerCase())}">${escapeHtml(status)}</span>`;
+    }
+
     function resultCell(params) {
-        return params.value ? '<span class="mule-results-status done">Available</span>' : '<span class="mule-results-status">Pending</span>';
+        if (params.value) return '<span class="mule-results-status done">Available</span>';
+        const active = ['Pending', 'Locked'].includes(params.data?.status);
+        return `<span class="mule-results-status ${active ? 'waiting' : 'missing'}">${active ? 'Awaiting output' : 'Not produced'}</span>`;
+    }
+
+    function outputLabel(row) {
+        if (['Pending', 'Locked'].includes(row.status)) return 'This action is still running and has not published an output yet.';
+        if (row.status === 'Failed') return 'The action failed before publishing an output.';
+        if (row.status === 'Cancelled') return 'The action was cancelled before publishing an output.';
+        if (row.status === 'Replayed') return 'The original action did not publish an output. Its replay is tracked as a separate action.';
+        return 'The action completed without publishing an output.';
     }
 
     function dateCell(params) {

@@ -170,6 +170,10 @@ public sealed partial class ControlPlaneWebTests
         Assert.Contains(".mule-dashboard-reference.is-loading.mule-dashboard-chart-skeleton", compactDashboardCss);
         Assert.Contains("constpending=newMap()", Whitespace().Replace(live, string.Empty));
         Assert.Contains("pending.values()", live);
+        Assert.Contains("minimumFlushInterval = 5000", live);
+        Assert.Contains("document.hidden", live);
+        Assert.Contains("visibilitychange", live);
+        Assert.Contains("grid.refreshInfiniteCache()", actions);
         Assert.Contains("connection.stop()", live);
     }
 

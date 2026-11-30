@@ -2,7 +2,7 @@
 @using System.Text.Json
 @attribute [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]
 @model Mule.Results.ControlPlane.Web.Areas.MuleResultsControlPlane.Pages.IndexModel
-@{ ViewData["Title"] = "Results"; }
+@{ ViewData["Title"] = "Progress & outputs"; }
 @section Head {
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
     <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" />
@@ -10,12 +10,12 @@
 }
 <main class="mule-results" data-mule-results data-source="@Url.Page(null, "List")" data-details="@Url.Page(null, "Details")">
     <section class="mule-results-workspace" data-workspace>
-        <section class="mule-results-grid-surface" aria-label="Action results and progress">
+        <section class="mule-results-grid-surface" aria-label="Action progress and outputs">
             <div class="mule-results-toolbar">
-                <label class="mule-results-search"><i class="bi bi-search" aria-hidden="true"></i><input type="search" data-search placeholder="Search action, service, tenant, correlation, or message" aria-label="Search results" autocomplete="off" /></label>
+                <label class="mule-results-search"><i class="bi bi-search" aria-hidden="true"></i><input type="search" data-search placeholder="Search progress, output, service, or correlation" aria-label="Search action progress and outputs" autocomplete="off" /></label>
                 <details class="mule-results-scope"><summary><i class="bi bi-funnel"></i><span>Scope</span></summary><div><label><span>Tenant</span><input data-tenant autocomplete="off" /></label><label><span>Resource</span><input data-resource autocomplete="off" /></label></div></details>
                 <div class="mule-results-tools">
-                    <div class="mule-time-range" role="group" aria-label="Results time range">
+                    <div class="mule-time-range" role="group" aria-label="Progress and outputs time range">
                         @foreach (var hours in new[] { 1, 3, 6 }) { <button type="button" data-hours="@hours" aria-pressed="@(hours == 3 ? "true" : "false")">@hours.ToString()h</button> }
                         @foreach (var days in new[] { 1, 7, 30, 90, 120 }) { <button type="button" data-days="@days" aria-pressed="false">@days.ToString()d</button> }
                     </div>
@@ -23,14 +23,14 @@
                     <button type="button" class="mule-results-icon" data-fit title="Fit columns" aria-label="Fit columns"><i class="bi bi-arrows-expand-vertical"></i></button>
                 </div>
             </div>
-            <div id="muleResultsGrid" aria-label="Action results grid"></div>
+            <div id="muleResultsGrid" aria-label="Action progress and outputs grid"></div>
             <footer class="mule-results-footer"><span><i></i>Live updates</span><span data-count>0 actions</span></footer>
         </section>
         <aside class="mule-results-inspector" data-inspector inert aria-hidden="true">
             <header><div><span>Action output</span><h2 data-title>Select an action</h2></div><button type="button" class="mule-results-icon" data-close aria-label="Close"><i class="bi bi-x-lg"></i></button></header>
             <div class="mule-results-inspector-body">
                 <dl data-properties></dl>
-                <section data-result-section hidden><div class="mule-results-section-title"><h3>Result</h3><button type="button" class="mule-results-icon" data-copy-result title="Copy result"><i class="bi bi-copy"></i></button></div><pre data-result></pre></section>
+                <section data-result-section><div class="mule-results-section-title"><h3>Output</h3><button type="button" class="mule-results-icon" data-copy-result title="Copy output"><i class="bi bi-copy"></i></button></div><p class="mule-results-output-empty" data-result-empty hidden></p><pre data-result></pre></section>
                 <section><div class="mule-results-section-title"><h3>Progress</h3><span data-progress-count></span></div><ol data-progress></ol></section>
             </div>
         </aside>

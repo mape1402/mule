@@ -5,16 +5,26 @@
     let timer;
     let retryTimer;
     let closed = false;
+    let lastFlushOn = 0;
     const pending = new Map();
+    const minimumFlushInterval = 5000;
+    const flush = () => {
+        timer = undefined;
+        if (closed || document.hidden || pending.size === 0) return;
+        lastFlushOn = Date.now();
+        const changes = pending.has('all') ? [pending.get('all')] : [...pending.values()];
+        pending.clear();
+        changes.forEach(change => window.dispatchEvent(new CustomEvent('mule:control-plane:changed', { detail: change })));
+    };
+    const scheduleFlush = () => {
+        if (closed || document.hidden || timer || pending.size === 0) return;
+        const elapsed = Date.now() - lastFlushOn;
+        timer = window.setTimeout(flush, Math.max(300, minimumFlushInterval - elapsed));
+    };
     const notify = detail => {
         if (closed) return;
         pending.set(detail?.scope || 'all', detail || { scope: 'all' });
-        window.clearTimeout(timer);
-        timer = window.setTimeout(() => {
-            const changes = pending.has('all') ? [pending.get('all')] : [...pending.values()];
-            pending.clear();
-            changes.forEach(change => window.dispatchEvent(new CustomEvent('mule:control-plane:changed', { detail: change })));
-        }, 300);
+        scheduleFlush();
     };
     connection.on('mule.control-plane.changed', notify);
     connection.onreconnected(() => notify({ scope: 'all' }));
@@ -28,6 +38,9 @@
     };
     connection.onclose(() => {
         if (!closed) retryTimer = window.setTimeout(start, 5000);
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) scheduleFlush();
     });
     window.addEventListener('pagehide', () => {
         closed = true;

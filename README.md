@@ -1784,6 +1784,56 @@ builder.Services.AddMule(mule => mule
 
 The agent reconnects after transport failures and replays journal entries that were not acknowledged. On startup, pending journal entries survive process restarts. Heartbeats expose the last acknowledged sequence, pending journal depth, and oldest pending event.
 
+### Kubernetes Replicas
+
+`ControlPlaneAgentIdentity` separates the stable identity of an application from the ephemeral identity of a running replica:
+
+- `ServiceId` identifies the application and must remain the same across all its replicas.
+- `EnvironmentId` identifies the deployment environment or operational boundary.
+- `InstanceId` identifies one running agent. It must be unique among concurrently running replicas and is expected to change when Kubernetes replaces a pod.
+- Durable work is identified by its `ActionId`, not by the replica that happens to execute it. An action can therefore be recovered by another replica without changing its durable identity.
+
+Do not assign a fixed deployment name such as `billing-api` to `InstanceId`. Multiple pods sharing an instance identity would make heartbeats, journal acknowledgements, and instance-targeted commands indistinguishable. `Environment.MachineName` normally resolves to the pod hostname and is sufficient for a basic Kubernetes deployment, but the Downward API makes the identity source explicit and avoids collisions across pod incarnations.
+
+Expose the pod name and UID to the container:
+
+```yaml
+env:
+  - name: POD_NAME
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.name
+  - name: POD_UID
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.uid
+```
+
+Compose a readable, incarnation-specific agent identity at startup:
+
+```csharp
+var podName = Environment.GetEnvironmentVariable("POD_NAME");
+var podUid = Environment.GetEnvironmentVariable("POD_UID");
+var instance = !string.IsNullOrWhiteSpace(podName) && !string.IsNullOrWhiteSpace(podUid)
+    ? $"{podName}:{podUid}"
+    : Environment.MachineName;
+
+builder.Services.AddMule(mule => mule
+    .UseControlPlaneAgent(options =>
+    {
+        options.Identity = new ControlPlaneAgentIdentity
+        {
+            ServiceId = ServiceId.From("billing-api"),
+            Environment = EnvironmentId.From("production"),
+            InstanceId = InstanceId.From(instance),
+            ApplicationVersion = "4.0.0"
+        };
+    }, agent => agent.UseGrpcTransport(options =>
+        options.Address = new Uri("https://control-plane.internal"))));
+```
+
+Commands created for a service and environment are not tied to the pod that originally executed an action; any active replica can claim them. A command explicitly targeted to an `InstanceId` is intentionally instance-scoped and is not rerouted if that pod disappears. The Control Plane considers an agent disconnected after `AgentOfflineAfter` (two minutes by default), while its previously recorded actions and events remain available as operational history.
+
 ### Optional Platform Modules
 
 Control Plane capabilities are composed explicitly. Installing a runtime package does not load its server projection or UI, and installing a server module does not add its Razor pages until the corresponding `Web` registration is called.

@@ -81,6 +81,7 @@ public sealed class IndexModel : PageModel
         item.ResultType,
         item.ResultVersion,
         item.HasResult,
+        Status = item.Status.ToString(),
         item.UpdatedOnUtc
     };
 

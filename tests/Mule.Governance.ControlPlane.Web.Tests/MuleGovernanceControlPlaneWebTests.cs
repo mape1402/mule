@@ -182,7 +182,8 @@ public sealed partial class MuleGovernanceControlPlaneWebTests
         Assert.Contains("let range = { unit: 'hours', value: 3 }", script);
         Assert.DoesNotContain("setInterval", script);
         Assert.Contains(".mule-skeleton", css);
-        Assert.Contains("min-height:calc(100vh-84px)", css);
+        Assert.Contains("height:calc(100dvh-var(--z-topbar-height,56px)-32px)", css);
+        Assert.Contains("body:has(.mule-governance){height:100dvh;overflow:hidden", css);
         Assert.Contains("@media(max-width:900px)", css);
     }
 

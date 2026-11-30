@@ -258,7 +258,7 @@
     }));
     dialogForm.addEventListener('submit', submitCommand);
     window.addEventListener('mule:control-plane:changed', event => {
-        if (['all', 'actions'].includes(event.detail?.scope)) reload();
+        if (['all', 'actions'].includes(event.detail?.scope)) grid.refreshInfiniteCache();
     });
 
     const themeObserver = new MutationObserver(() => grid.setGridOption('theme', theme()));

@@ -68,6 +68,31 @@ public sealed class MuleRecoveryWorkbenchTests
     }
 
     [Fact]
+    public async Task PreviewGroupsEquivalentFailuresWithVolatileIdentifiers()
+    {
+        var queries = Substitute.For<IControlPlaneQueryService>();
+        var actions = new[]
+        {
+            Action(error: "System.InvalidOperationException: rejected work-01M8G7YCXR3S63JCF8749ZTGHQ"),
+            Action(error: "System.InvalidOperationException: rejected work-01M8G7Y0PEK6T0XGMBMNN4PXQ5"),
+            Action(error: "System.InvalidOperationException: rejected request 4bf92f3577b34da6a3ce929d0e0e4736"),
+            Action(error: "System.InvalidOperationException: rejected request a45af05ae9e6b5cc946b8b30dda08912")
+        };
+        queries.GetActionsAsync(Arg.Any<ControlPlaneActionQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ControlPlaneActionPage(actions, actions.Length, 1, actions.Length));
+
+        var preview = await Create(queries).PreviewAsync(new MuleRecoveryQuery(Now.AddHours(-3)));
+        var candidates = preview.Candidates.ToArray();
+
+        Assert.Equal(2, preview.Groups.Count);
+        Assert.All(preview.Groups, group => Assert.Equal(2, group.Count));
+        Assert.All(preview.Groups, group => Assert.Contains("<id>", group.Error));
+        Assert.Equal(candidates[0].FailureFingerprint, candidates[1].FailureFingerprint);
+        Assert.Equal(candidates[2].FailureFingerprint, candidates[3].FailureFingerprint);
+        Assert.NotEqual(candidates[0].FailureFingerprint, candidates[2].FailureFingerprint);
+    }
+
+    [Fact]
     public async Task ExecuteQueuesEligibleUniqueActionsAndRejectsInvalidSelections()
     {
         var queries = Substitute.For<IControlPlaneQueryService>();

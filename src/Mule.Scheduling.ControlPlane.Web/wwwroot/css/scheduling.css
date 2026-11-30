@@ -18,10 +18,21 @@
 
 .mule-scheduling-dashboard {
     display: grid;
-    min-height: calc(100dvh - var(--z-topbar-height, 52px));
-    align-content: start;
-    gap: 16px;
-    padding: 18px;
+    height: calc(100dvh - var(--z-topbar-height, 56px) - 32px);
+    min-height: 0;
+    grid-template-rows: 32px 66px minmax(0, 1fr);
+    gap: 10px;
+}
+
+body:has(.mule-scheduling-dashboard) {
+    height: 100dvh;
+    overflow: hidden;
+}
+
+.z-main:has(> .mule-scheduling-dashboard) {
+    min-height: 0;
+    padding: 14px 18px 18px;
+    overflow: hidden;
 }
 
 .mule-scheduling-heading,
@@ -152,7 +163,7 @@
 
 .mule-scheduling-charts {
     display: grid;
-    min-height: 430px;
+    min-height: 0;
     grid-template-columns: minmax(0, 1.75fr) minmax(300px, .8fr);
     gap: 16px;
 }
@@ -161,8 +172,8 @@
     position: relative;
     display: grid;
     min-width: 0;
-    min-height: 390px;
-    grid-template-rows: auto minmax(300px, 1fr);
+    min-height: 0;
+    grid-template-rows: auto minmax(0, 1fr);
     padding: 15px;
     border: 1px solid var(--mule-scheduling-border);
     border-radius: 8px;
@@ -181,7 +192,7 @@
 }
 
 .mule-scheduling-panel > div:not(.mule-scheduling-chart-skeleton) {
-    min-height: 300px;
+    min-height: 0;
 }
 
 .mule-scheduling-chart-skeleton {
@@ -404,19 +415,27 @@
     display: inline-flex;
     min-height: 20px;
     align-items: center;
-    padding: 0 7px;
-    border: 1px solid var(--mule-scheduling-border);
-    border-radius: 999px;
-    background: var(--z-subtle, #f0edf4);
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background: transparent;
     color: var(--mule-scheduling-muted);
     font-size: 9px;
     font-weight: 650;
 }
 
+.mule-scheduling-state::before {
+    width: 6px;
+    height: 6px;
+    flex: 0 0 6px;
+    border-radius: 50%;
+    background: var(--mule-scheduling-state-color, currentColor);
+    content: "";
+}
+
 .mule-scheduling-state[data-status="active"],
 .mule-scheduling-state[data-status="completed"] {
-    border-color: color-mix(in srgb, #16845b 36%, transparent);
-    background: color-mix(in srgb, #16845b 10%, transparent);
+    --mule-scheduling-state-color: #16845b;
     color: #16845b;
 }
 
@@ -424,22 +443,19 @@
 .mule-scheduling-state[data-status="pending"],
 .mule-scheduling-state[data-status="claimed"],
 .mule-scheduling-state[data-status="materializing"] {
-    border-color: color-mix(in srgb, #b47a13 38%, transparent);
-    background: color-mix(in srgb, #b47a13 10%, transparent);
+    --mule-scheduling-state-color: #b47a13;
     color: #9a650e;
 }
 
 .mule-scheduling-state[data-status="running"],
 .mule-scheduling-state[data-status="enqueued"] {
-    border-color: color-mix(in srgb, var(--mule-scheduling-primary) 38%, transparent);
-    background: color-mix(in srgb, var(--mule-scheduling-primary) 10%, transparent);
+    --mule-scheduling-state-color: var(--mule-scheduling-primary);
     color: var(--mule-scheduling-primary);
 }
 
 .mule-scheduling-state[data-status="failed"],
 .mule-scheduling-state[data-status="faulted"] {
-    border-color: color-mix(in srgb, var(--z-danger, #c12c3f) 38%, transparent);
-    background: color-mix(in srgb, var(--z-danger, #c12c3f) 9%, transparent);
+    --mule-scheduling-state-color: var(--z-danger, #c12c3f);
     color: var(--z-danger, #c12c3f);
 }
 
@@ -615,7 +631,10 @@
     .mule-scheduling-metric:nth-child(3) { border-right: 0; }
     .mule-scheduling-metric:nth-child(-n+3) { border-bottom: 1px solid var(--mule-scheduling-border); }
     .mule-scheduling-charts { grid-template-columns: 1fr; }
-    .mule-scheduling-dashboard { overflow: auto; }
+    body:has(.mule-scheduling-dashboard) { height: auto; overflow: auto; }
+    .z-main:has(> .mule-scheduling-dashboard) { padding: 10px; overflow: visible; }
+    .mule-scheduling-dashboard { height: auto; grid-template-rows: auto auto; overflow: visible; }
+    .mule-scheduling-charts { grid-template-rows: repeat(2, 340px); }
 }
 
 @media (max-width: 760px) {

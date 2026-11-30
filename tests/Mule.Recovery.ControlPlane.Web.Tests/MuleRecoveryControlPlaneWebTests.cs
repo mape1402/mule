@@ -37,6 +37,8 @@ public sealed partial class MuleRecoveryControlPlaneWebTests
         Assert.Contains("Recovery Workbench", html);
         Assert.Contains("zoorce", html, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("data-hours=\"3\" aria-pressed=\"true\"", html);
+        Assert.Contains("Repeated patterns", html);
+        Assert.Contains("data-recurrence-panel", html);
         Assert.Equal(1, preview.GetProperty("totalFailures").GetInt32());
         var candidate = Assert.Single(preview.GetProperty("candidates").EnumerateArray());
         Assert.Equal(actionId.ToString(), candidate.GetProperty("actionId").GetString());
@@ -161,10 +163,14 @@ public sealed partial class MuleRecoveryControlPlaneWebTests
         Assert.Contains("mule:control-plane:changed", script);
         Assert.Contains("new MutationObserver", script);
         Assert.Contains("renderChart(lastGroups)", script);
+        Assert.Contains("item.count > 1", script);
+        Assert.DoesNotContain("type: 'pie'", script);
         Assert.Contains("let range = { unit: 'hours', value: 3 }", script);
         Assert.DoesNotContain("setInterval", script);
-        Assert.Contains("height:calc(100dvh-var(--z-topbar-height,52px)-34px)", css);
-        Assert.Contains("grid-template-rows:autoautominmax(150px,.42fr)minmax(300px,1fr)", css);
+        Assert.Contains("height:calc(100dvh-var(--z-topbar-height,56px)-32px)", css);
+        Assert.Contains("grid-template-rows:32px66pxminmax(300px,1fr)", css);
+        Assert.Contains(".mule-recovery.has-recurrence{grid-template-rows:32px66pxminmax(130px,.34fr)minmax(300px,1fr)", css);
+        Assert.Contains("body:has(.mule-recovery){height:100dvh;overflow:hidden", css);
         Assert.Contains(".mule-recovery-dialog{", css);
     }
 

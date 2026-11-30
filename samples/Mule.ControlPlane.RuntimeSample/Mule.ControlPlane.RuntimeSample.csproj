@@ -12,6 +12,19 @@
     <ProjectReference Include="..\..\src\Mule.ControlPlane.Agent\Mule.ControlPlane.Agent.csproj" />
     <ProjectReference Include="..\..\src\Mule.ControlPlane.Agent.EntityFrameworkCore\Mule.ControlPlane.Agent.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\..\src\Mule.ControlPlane.Transport.Grpc\Mule.ControlPlane.Transport.Grpc.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ExecutionPlans\Mule.ExecutionPlans.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ExecutionPlans.ControlPlane\Mule.ExecutionPlans.ControlPlane.csproj" />
+    <ProjectReference Include="..\..\src\Mule.ExecutionPlans.EntityFrameworkCore\Mule.ExecutionPlans.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Governance\Mule.Governance.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Governance.ControlPlane\Mule.Governance.ControlPlane.csproj" />
+    <ProjectReference Include="..\..\src\Mule.MultiTenancy\Mule.MultiTenancy.csproj" />
+    <ProjectReference Include="..\..\src\Mule.MultiTenancy.Scheduling\Mule.MultiTenancy.Scheduling.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Results\Mule.Results.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Results.ControlPlane\Mule.Results.ControlPlane.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Results.EntityFrameworkCore\Mule.Results.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Scheduling\Mule.Scheduling.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Scheduling.ControlPlane\Mule.Scheduling.ControlPlane.csproj" />
+    <ProjectReference Include="..\..\src\Mule.Scheduling.EntityFrameworkCore\Mule.Scheduling.EntityFrameworkCore.csproj" />
   </ItemGroup>
 
 </Project>
