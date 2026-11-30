@@ -7,10 +7,10 @@
     <link rel="stylesheet" href="/_content/Mule.DurableActions.ControlPlane.Web/css/control-plane.css" asp-append-version="true" />
     <link rel="stylesheet" href="/_content/Mule.DurableActions.Recovery.ControlPlane.Web/css/recovery.css" asp-append-version="true" />
 }
-<main class="mule-recovery" data-recovery data-preview="@Url.Page(null, "Preview")" data-execute="@Url.Page(null, "Execute")" data-batch="@Url.Page(null, "Batch")" data-recent="@Url.Page(null, "Recent")">
+<main class="mule-recovery" aria-label="Recovery Workbench" data-recovery data-preview="@Url.Page(null, "Preview")" data-execute="@Url.Page(null, "Execute")" data-batch="@Url.Page(null, "Batch")" data-recent="@Url.Page(null, "Recent")">
     @Html.AntiForgeryToken()
-    <header class="mule-recovery-head">
-        <div><span class="mule-eyebrow">Failure operations</span><h1>Recovery Workbench</h1></div>
+    <div class="mule-view-toolbar">
+        <div class="mule-view-signal"><strong>Failure operations</strong><span>Replay eligible work without losing its original context</span></div>
         <div class="mule-time-range" data-time-range role="group" aria-label="Recovery time range">
             @foreach (var hours in new[] { 1, 3, 6 })
             {
@@ -21,16 +21,16 @@
                 <button type="button" data-days="@days" aria-pressed="false">@days.ToString()d</button>
             }
         </div>
-    </header>
+    </div>
     <section class="mule-recovery-metrics" aria-label="Recovery summary">
-        @foreach (var metric in new[] { "Total failures", "Returned", "Eligible", "Groups" })
+        @foreach (var metric in new[] { "Total failed", "Shown", "Replayable", "Repeated patterns" })
         {
             <div><span>@metric</span><strong data-metric="@metric.ToLowerInvariant().Replace(" ", "-")" class="mule-skeleton">0</strong></div>
         }
     </section>
-    <section class="mule-recovery-chart-band">
-        <header><div><span class="mule-eyebrow">Failure signatures</span><h2>Top recurring failures</h2></div><span data-updated></span></header>
-        <div id="muleRecoveryChart" class="mule-recovery-chart mule-skeleton-block" aria-label="Top failure groups chart"></div>
+    <section class="mule-recovery-chart-band" data-recurrence-panel hidden>
+        <header><div><h2>Recurring failure patterns</h2><p>Same action and normalized error, ranked by affected actions.</p></div><span data-updated></span></header>
+        <div id="muleRecoveryChart" class="mule-recovery-chart" aria-label="Recurring failure patterns chart"></div>
     </section>
     <section class="mule-grid-surface mule-recovery-grid" aria-label="Failed actions">
         <div class="mule-grid-commandbar">

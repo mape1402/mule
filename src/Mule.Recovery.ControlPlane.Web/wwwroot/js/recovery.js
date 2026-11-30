@@ -3,10 +3,12 @@
     if (!root || !window.agGrid || !window.echarts) return;
     const token = root.querySelector('input[name="__RequestVerificationToken"]')?.value;
     const chartHost = root.querySelector('#muleRecoveryChart');
+    const recurrencePanel = root.querySelector('[data-recurrence-panel]');
     const gridHost = root.querySelector('#muleRecoveryGrid');
     const dialog = root.querySelector('[data-replay-dialog]');
     let range = { unit: 'hours', value: 3 };
     let refreshTimer;
+    let fitTimer;
     let lastGroups = [];
     const chart = echarts.init(chartHost);
     const grid = agGrid.createGrid(gridHost, {
@@ -14,16 +16,19 @@
         rowSelection: { mode: 'multiRow', checkboxes: params => params.data.eligible, headerCheckbox: true, isRowSelectable: node => node.data?.eligible },
         getRowId: params => params.data.actionId,
         defaultColDef: { sortable: true, resizable: true, minWidth: 74 },
+        suppressHorizontalScroll: true,
         onSelectionChanged: updateSelection,
+        onGridReady: fitColumns,
+        onGridSizeChanged: fitColumns,
         columnDefs: [
-            { field: 'actionKey.value', headerName: 'Action', minWidth: 170, flex: 1.25 },
-            { field: 'serviceId.value', headerName: 'Service', minWidth: 105, flex: .7 },
-            { field: 'traceId', headerName: 'Trace ID', minWidth: 150, flex: 1, cellRenderer: copyCell },
-            { field: 'correlationId', headerName: 'Correlation', minWidth: 130, flex: .85, cellRenderer: copyCell },
-            { field: 'lane', minWidth: 90, flex: .65 },
-            { field: 'attempts', width: 82 },
-            { field: 'failureFingerprint', headerName: 'Failure', minWidth: 230, flex: 1.6, cellRenderer: errorCell },
-            { field: 'failedOnUtc', headerName: 'Failed', minWidth: 130, valueFormatter: params => formatDate(params.value) }
+            { field: 'actionKey.value', headerName: 'Action', minWidth: 115, flex: 1.15 },
+            { field: 'serviceId.value', headerName: 'Service', minWidth: 96, flex: .78 },
+            { field: 'traceId', headerName: 'Trace ID', minWidth: 112, flex: 1, cellRenderer: copyCell },
+            { field: 'correlationId', headerName: 'Correlation', minWidth: 108, flex: .95, cellRenderer: copyCell },
+            { field: 'lane', minWidth: 68, flex: .62 },
+            { field: 'attempts', minWidth: 64, maxWidth: 78, flex: .52 },
+            { field: 'failureFingerprint', headerName: 'Failure', minWidth: 155, flex: 1.45, cellRenderer: errorCell },
+            { field: 'failedOnUtc', headerName: 'Failed', minWidth: 102, flex: .85, valueFormatter: params => formatDate(params.value) }
         ]
     });
 
@@ -39,18 +44,38 @@
             const response = await fetch(url, { headers: { Accept: 'application/json' } });
             if (!response.ok) throw new Error(await response.text());
             const data = await response.json();
-            setMetric('total-failures', data.totalFailures); setMetric('returned', data.returned); setMetric('eligible', data.eligible); setMetric('groups', data.groups.length);
+            const recurring = data.groups.filter(item => item.count > 1);
+            setMetric('total-failed', data.totalFailures); setMetric('shown', data.returned); setMetric('replayable', data.eligible); setMetric('repeated-patterns', recurring.length);
             grid.setGridOption('rowData', data.candidates);
+            fitColumns();
             root.querySelector('[data-result-count]').textContent = `${data.returned.toLocaleString()} ${data.returned === 1 ? 'failure' : 'failures'}`;
-            lastGroups = data.groups; renderChart(lastGroups); chartHost.classList.remove('mule-skeleton-block');
+            lastGroups = data.groups; renderChart(lastGroups);
             root.querySelector('[data-updated]').textContent = `Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
             root.querySelector('[data-feedback]').textContent = '';
         } catch (error) { root.querySelector('[data-feedback]').textContent = error.message || 'Unable to load recovery data.'; }
     }
+    function fitColumns() {
+        clearTimeout(fitTimer);
+        fitTimer = setTimeout(() => {
+            if (gridHost.clientWidth > 0 && !grid.isDestroyed()) grid.sizeColumnsToFit({ defaultMinWidth: 52 });
+        }, 80);
+    }
     function setMetric(name, value) { const node = root.querySelector(`[data-metric="${name}"]`); node.textContent = Number(value || 0).toLocaleString(); node.classList.remove('mule-skeleton'); }
     function renderChart(groups) {
-        const top = (groups || []).slice(0, 8).reverse();
-        chart.setOption({ animationDuration: 250, grid: { left: 150, right: 24, top: 12, bottom: 24 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } }, xAxis: { type: 'value', minInterval: 1, axisLabel: { color: color('--z-muted', '#666') }, splitLine: { lineStyle: { color: color('--z-border', '#ddd') } } }, yAxis: { type: 'category', data: top.map(item => `${value(item.actionKey)} · ${item.failureFingerprint.slice(0, 7)}`), axisLabel: { color: color('--z-muted', '#666'), overflow: 'truncate', width: 132 } }, series: [{ name: 'Failures', type: 'bar', barMaxWidth: 18, itemStyle: { color: color('--z-primary', '#7653b6') }, data: top.map(item => item.count) }] }, true);
+        const recurring = (groups || []).filter(item => item.count > 1).slice(0, 6).reverse();
+        const hasRecurrence = recurring.length > 0;
+        root.classList.toggle('has-recurrence', hasRecurrence);
+        recurrencePanel.hidden = !hasRecurrence;
+        if (!hasRecurrence) { chart.clear(); return; }
+        chart.setOption({
+            animation: false,
+            tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, valueFormatter: count => `${count} affected actions` },
+            grid: { left: 16, right: 44, top: 4, bottom: 8, containLabel: true },
+            xAxis: { type: 'value', minInterval: 1, axisLabel: { color: color('--z-muted', '#666'), fontSize: 9 }, splitLine: { lineStyle: { color: color('--z-border', '#ddd') } } },
+            yAxis: { type: 'category', data: recurring.map(item => `${value(item.actionKey)} · ${item.error}`), axisLabel: { color: color('--z-muted', '#666'), fontSize: 9, overflow: 'truncate', width: 360 } },
+            series: [{ name: 'Affected actions', type: 'bar', barMaxWidth: 14, label: { show: true, position: 'right', color: color('--z-text', '#201b2a'), fontSize: 9 }, itemStyle: { color: color('--z-primary', '#7653b6'), borderRadius: [0, 3, 3, 0] }, data: recurring.map(item => item.count) }]
+        }, true);
+        requestAnimationFrame(() => chart.resize());
     }
     function copyCell(params) { const host = document.createElement('div'); host.className = 'mule-copy-cell'; const span = document.createElement('span'); span.textContent = params.value || '—'; span.title = params.value || ''; host.append(span); if (params.value) { const button = document.createElement('button'); button.title = 'Copy'; button.setAttribute('aria-label', `Copy ${params.colDef.headerName}`); button.innerHTML = '<i class="bi bi-copy"></i>'; button.addEventListener('click', event => { event.stopPropagation(); navigator.clipboard.writeText(params.value); }); host.append(button); } return host; }
     function errorCell(params) { const host = document.createElement('div'); host.className = 'mule-error-cell mule-copy-cell'; host.innerHTML = `<div><strong>${escapeHtml(params.data.failureFingerprint)}</strong><small title="${escapeHtml(params.data.error)}">${escapeHtml(params.data.error)}</small></div>`; const button = document.createElement('button'); button.title = 'Copy error'; button.setAttribute('aria-label', 'Copy error'); button.innerHTML = '<i class="bi bi-copy"></i>'; button.addEventListener('click', event => { event.stopPropagation(); navigator.clipboard.writeText(params.data.error); }); host.append(button); return host; }

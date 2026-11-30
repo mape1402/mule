@@ -46,12 +46,62 @@ public sealed class MuleResultsControlPlaneTests
         Assert.Equal("invoice.result", summary.ResultType);
         Assert.Equal(2, summary.ResultVersion);
         Assert.True(summary.HasResult);
+        Assert.Equal(ControlPlaneActionStatus.Locked, summary.Status);
         Assert.Equal(Now.AddMinutes(2), summary.UpdatedOnUtc);
 
         var details = await projection.GetActionAsync(actionId);
         Assert.Equal(["Started", "Almost done"], details.Progress.Select(x => x.Message));
         Assert.Equal("{\"paid\":true}", details.Result.Payload);
         Assert.Null(await projection.GetActionAsync(Ulid.NewUlid()));
+    }
+
+    [Fact]
+    public async Task Projection_Tracks_Action_Status_Only_For_Actions_With_Progress_Or_Output()
+    {
+        var projection = new MuleResultsControlPlaneProjection();
+        var identity = Identity();
+        var ignoredId = Ulid.NewUlid();
+        await projection.ProjectAsync(Envelope(identity, ignoredId, 1, new { },
+            Lifecycle(ControlPlaneEventKind.ActionCreated), Now, kind: ControlPlaneEventKind.ActionCreated));
+        Assert.Empty(await projection.GetActionsAsync(Now.AddHours(-1)));
+
+        var actionId = Ulid.NewUlid();
+        await projection.ProjectAsync(Envelope(identity, actionId, 2,
+            Progress(Ulid.NewUlid(), 1, 25, "Working"), MuleResultsControlPlaneContracts.ActionProgress, Now));
+        Assert.Equal(ControlPlaneActionStatus.Locked, (await projection.GetActionAsync(actionId)).Action.Status);
+
+        await ApplyStatusAsync(ControlPlaneEventKind.AttemptFailed, 3);
+        Assert.Equal(ControlPlaneActionStatus.Pending, (await projection.GetActionAsync(actionId)).Action.Status);
+        await ApplyStatusAsync(ControlPlaneEventKind.RetryScheduled, 4);
+        await ApplyStatusAsync(ControlPlaneEventKind.AttemptStarted, 5);
+        Assert.Equal(ControlPlaneActionStatus.Locked, (await projection.GetActionAsync(actionId)).Action.Status);
+        await ApplyStatusAsync(ControlPlaneEventKind.RetriesExhausted, 6);
+        Assert.Equal(ControlPlaneActionStatus.Failed, (await projection.GetActionAsync(actionId)).Action.Status);
+
+        var completedId = Ulid.NewUlid();
+        await projection.ProjectAsync(Envelope(identity, completedId, 7,
+            new MuleActionResultEvent("invoice.result", 1, "{}"), MuleResultsControlPlaneContracts.ActionResult, Now));
+        await projection.ProjectAsync(Envelope(identity, completedId, 8, new { },
+            Lifecycle(ControlPlaneEventKind.ActionCompleted), Now, kind: ControlPlaneEventKind.ActionCompleted));
+        Assert.Equal(ControlPlaneActionStatus.Completed, (await projection.GetActionAsync(completedId)).Action.Status);
+
+        var cancelledId = Ulid.NewUlid();
+        await projection.ProjectAsync(Envelope(identity, cancelledId, 9,
+            Progress(Ulid.NewUlid(), 1, 10, "Started"), MuleResultsControlPlaneContracts.ActionProgress, Now));
+        await projection.ProjectAsync(Envelope(identity, cancelledId, 10, new { },
+            Lifecycle(ControlPlaneEventKind.ActionCancelled), Now, kind: ControlPlaneEventKind.ActionCancelled));
+        Assert.Equal(ControlPlaneActionStatus.Cancelled, (await projection.GetActionAsync(cancelledId)).Action.Status);
+
+        var replayedId = Ulid.NewUlid();
+        await projection.ProjectAsync(Envelope(identity, replayedId, 11,
+            Progress(Ulid.NewUlid(), 1, 25, "Started"), MuleResultsControlPlaneContracts.ActionProgress, Now));
+        await projection.ProjectAsync(Envelope(identity, replayedId, 12, new { },
+            Lifecycle(ControlPlaneEventKind.ReplayAccepted), Now, kind: ControlPlaneEventKind.ReplayAccepted));
+        Assert.Equal(ControlPlaneActionStatus.Replayed, (await projection.GetActionAsync(replayedId)).Action.Status);
+
+        async Task ApplyStatusAsync(ControlPlaneEventKind kind, long sequence)
+            => await projection.ProjectAsync(Envelope(identity, actionId, sequence, new { },
+                Lifecycle(kind), Now, kind: kind));
     }
 
     [Fact]
@@ -112,6 +162,7 @@ public sealed class MuleResultsControlPlaneTests
         var projection = new MuleResultsControlPlaneProjection();
         Assert.True(projection.CanProject(MuleResultsControlPlaneContracts.ActionProgress));
         Assert.True(projection.CanProject(MuleResultsControlPlaneContracts.ActionResult));
+        Assert.True(projection.CanProject(Lifecycle(ControlPlaneEventKind.ActionCompleted)));
         Assert.False(projection.CanProject(ContractType.From("other.v1")));
         Assert.Throws<ArgumentNullException>(() => projection.ProjectAsync(null));
         using var cancelled = new CancellationTokenSource();
@@ -167,6 +218,9 @@ public sealed class MuleResultsControlPlaneTests
     private static MuleActionProgressEvent Progress(Ulid id, long sequence, int? percent, string message)
         => new(id, sequence, percent, message, "invoice.progress", 1, $"{{\"message\":\"{message}\"}}");
 
+    private static ContractType Lifecycle(ControlPlaneEventKind kind)
+        => ContractType.From($"mule.{kind.ToString().ToLowerInvariant()}.v1");
+
     private static ControlPlaneEventEnvelope Envelope(
         ControlPlaneAgentIdentity identity,
         Ulid actionId,
@@ -174,12 +228,13 @@ public sealed class MuleResultsControlPlaneTests
         object payload,
         ContractType payloadType,
         DateTimeOffset occurredOnUtc,
-        IReadOnlyDictionary<string, string> metadata = null) => new()
+        IReadOnlyDictionary<string, string> metadata = null,
+        ControlPlaneEventKind kind = ControlPlaneEventKind.Extension) => new()
     {
         EventId = Ulid.NewUlid(),
         Agent = identity,
         Sequence = sequence,
-        Kind = ControlPlaneEventKind.Extension,
+        Kind = kind,
         PayloadType = payloadType,
         Payload = JsonSerializer.SerializeToUtf8Bytes(payload, payload.GetType(), Json),
         OccurredOnUtc = occurredOnUtc,

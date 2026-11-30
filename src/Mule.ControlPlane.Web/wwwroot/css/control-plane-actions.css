@@ -401,34 +401,45 @@ body:has(.mule-actions-reference) {
     width: fit-content;
     min-height: 20px;
     align-items: center;
-    padding: 0 7px;
+    gap: 6px;
+    padding: 0;
     border: 0;
-    border-radius: 999px;
-    background: var(--mule-subtle);
+    background: transparent;
     color: var(--mule-muted);
     font-size: 9px;
     font-weight: 700;
     line-height: 1.2;
 }
 
+.mcp-status::before {
+    width: 6px;
+    height: 6px;
+    flex: 0 0 6px;
+    border-radius: 50%;
+    background: var(--mcp-status-color, currentColor);
+    content: "";
+}
+
 .mcp-status[data-status="completed"] {
-    background: var(--z-success-soft, #dcfce7);
+    --mcp-status-color: var(--z-success, #087a57);
     color: var(--z-success, #087a57);
 }
 
-.mcp-status[data-status="failed"] {
-    background: var(--z-danger-soft, #fee2e2);
+.mcp-status[data-status="failed"],
+.mcp-status[data-status="cancelled"],
+.mcp-status[data-status="rejected"] {
+    --mcp-status-color: var(--z-danger, #b42318);
     color: var(--z-danger, #b42318);
 }
 
 .mcp-status[data-status="replayed"] {
-    background: color-mix(in srgb, var(--mule-primary) 13%, var(--mule-surface));
+    --mcp-status-color: var(--mule-primary);
     color: var(--mule-primary);
 }
 
 .mcp-status[data-status="pending"],
 .mcp-status[data-status="locked"] {
-    background: var(--z-warning-soft, #fef3c7);
+    --mcp-status-color: var(--z-warning, #8a5b12);
     color: var(--z-warning, #8a5b12);
 }
 

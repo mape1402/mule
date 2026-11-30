@@ -7,6 +7,6 @@ internal sealed class MuleResultsNavigationContributor : IControlPlaneNavigation
 {
     public IReadOnlyCollection<NavigationItem> GetItems(string routePrefix) =>
     [
-        new("Results", $"{routePrefix}/results", MatchMode: NavigationMatchMode.Prefix)
+        new("Progress & outputs", $"{routePrefix}/results", MatchMode: NavigationMatchMode.Prefix)
     ];
 }

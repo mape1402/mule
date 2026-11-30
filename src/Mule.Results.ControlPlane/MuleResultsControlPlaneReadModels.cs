@@ -17,6 +17,7 @@ public sealed class MuleResultActionSummary
     public string ResultType { get; init; }
     public int? ResultVersion { get; init; }
     public bool HasResult { get; init; }
+    public ControlPlaneActionStatus Status { get; init; }
     public DateTimeOffset UpdatedOnUtc { get; init; }
 }
 

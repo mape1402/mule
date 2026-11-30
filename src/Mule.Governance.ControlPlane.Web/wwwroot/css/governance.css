@@ -1,29 +1,176 @@
-.mule-governance { display: grid; gap: 18px; min-height: calc(100vh - 84px); }
-.mule-page-head { align-items: flex-end; display: flex; justify-content: space-between; }
-.mule-page-head h1, .mule-governance-chart-band h2 { font-size: 1.25rem; font-weight: 650; margin: 2px 0 0; }
-.mule-governance-metrics { border-block: 1px solid var(--z-border); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.mule-governance-metrics > div { padding: 14px 18px; }
-.mule-governance-metrics > div + div { border-left: 1px solid var(--z-border); }
-.mule-governance-metrics span { color: var(--z-muted); display: block; font-size: .72rem; }
-.mule-governance-metrics strong { display: block; font-size: 1.45rem; font-weight: 650; margin-top: 4px; }
-.mule-governance-chart-band { min-width: 0; }
-.mule-governance-chart-band > header { align-items: flex-end; display: flex; justify-content: space-between; margin-bottom: 8px; }
-.mule-governance-chart-band > header > span { color: var(--z-muted); font-size: .72rem; }
-.mule-governance-chart { height: 230px; width: 100%; }
-.mule-governance-grid { height: min(470px, 45vh); min-height: 340px; }
-#muleGovernanceGrid { height: 100%; min-height: 260px; }
-.mule-policy-key { display: grid; line-height: 1.2; }
-.mule-policy-key small { color: var(--z-muted); }
-.mule-policy-actions { align-items: center; display: flex; gap: 4px; justify-content: flex-end; height: 100%; }
-.mule-policy-actions button { background: transparent; border: 0; color: var(--z-muted); cursor: pointer; height: 28px; width: 28px; }
-.mule-policy-actions button:hover { color: var(--z-primary); }
-.mule-skeleton, .mule-skeleton-block { animation: mule-pulse 1.35s ease-in-out infinite; background: var(--z-subtle); color: transparent !important; }
-.mule-skeleton { border-radius: 3px; min-width: 48px; width: fit-content; }
-.mule-skeleton-block { border-radius: 4px; }
-@keyframes mule-pulse { 50% { opacity: .48; } }
+body:has(.mule-governance) {
+    height: 100dvh;
+    overflow: hidden;
+}
+
+.z-main:has(> .mule-governance) {
+    min-height: 0;
+    padding: 14px 18px 18px;
+    overflow: hidden;
+}
+
+.mule-governance {
+    display: grid;
+    height: calc(100dvh - var(--z-topbar-height, 56px) - 32px);
+    min-height: 0;
+    grid-template-rows: 32px 66px minmax(160px, .72fr) minmax(290px, 1fr);
+    gap: 10px;
+}
+
+.mule-governance-metrics {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    overflow: hidden;
+    border: 1px solid var(--mule-border);
+    border-radius: 8px;
+    background: var(--mule-surface);
+}
+
+.mule-governance-metrics > div {
+    display: grid;
+    min-width: 0;
+    align-content: center;
+    gap: 2px;
+    padding: 9px 13px;
+}
+
+.mule-governance-metrics > div + div {
+    border-left: 1px solid var(--mule-border);
+}
+
+.mule-governance-metrics span {
+    overflow: hidden;
+    color: var(--mule-muted);
+    font-size: .67rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mule-governance-metrics strong {
+    font-size: 1.28rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 680;
+    line-height: 1.15;
+}
+
+.mule-governance-chart-band {
+    position: relative;
+    display: grid;
+    min-width: 0;
+    min-height: 0;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
+    padding: 12px 14px 8px;
+    border: 1px solid var(--mule-border);
+    border-radius: 8px;
+    background: var(--mule-surface);
+}
+
+.mule-governance-chart-band > header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.mule-governance-chart-band h2 {
+    margin: 0;
+    font-size: .8rem;
+    font-weight: 700;
+}
+
+.mule-governance-chart-band p {
+    margin: 2px 0 0;
+    color: var(--mule-muted);
+    font-size: .64rem;
+}
+
+.mule-governance-chart-band > header > span {
+    color: var(--mule-muted);
+    font-size: .64rem;
+}
+
+.mule-governance-chart {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+}
+
+.mule-governance-grid,
+#muleGovernanceGrid {
+    min-width: 0;
+    min-height: 0;
+}
+
+.mule-policy-key {
+    display: grid;
+    min-width: 0;
+    line-height: 1.2;
+}
+
+.mule-policy-key strong,
+.mule-policy-key small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mule-policy-key small {
+    color: var(--mule-muted);
+    font-size: .62rem;
+}
+
+.mule-policy-actions {
+    display: flex;
+    height: 100%;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 3px;
+}
+
+.mule-policy-actions button {
+    display: inline-grid;
+    width: 26px;
+    height: 26px;
+    place-items: center;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--mule-muted);
+    cursor: pointer;
+}
+
+.mule-policy-actions button:hover {
+    background: color-mix(in srgb, var(--mule-primary) 10%, transparent);
+    color: var(--mule-primary);
+}
+
+.mule-skeleton,
+.mule-skeleton-block {
+    color: transparent !important;
+    background: var(--mule-subtle);
+    animation: mule-governance-pulse 1.25s ease-in-out infinite alternate;
+}
+
+.mule-skeleton {
+    width: 48px;
+    border-radius: 3px;
+}
+
+.mule-skeleton-block {
+    border-radius: 6px;
+}
+
+@keyframes mule-governance-pulse {
+    to { opacity: .46; }
+}
+
 @media (max-width: 900px) {
-  .mule-page-head { align-items: stretch; flex-direction: column; gap: 12px; }
-  .mule-governance-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .mule-governance-metrics > div + div { border-left: 0; }
-  .mule-governance-metrics > div:nth-child(even) { border-left: 1px solid var(--z-border); }
+    body:has(.mule-governance) { height: auto; overflow: auto; }
+    .z-main:has(> .mule-governance) { padding: 10px; overflow: visible; }
+    .mule-governance { height: auto; grid-template-rows: auto auto 240px 520px; }
+    .mule-governance-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .mule-governance-metrics > div + div { border-left: 0; }
+    .mule-governance-metrics > div:nth-child(even) { border-left: 1px solid var(--mule-border); }
 }
