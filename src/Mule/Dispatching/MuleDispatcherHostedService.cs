@@ -315,34 +315,48 @@ internal sealed class MuleDispatcherHostedService : BackgroundService
 
         var batches = 0;
         var actionsClaimed = 0;
+        var batchRemaining = 0;
 
         while (!cancellationToken.IsCancellationRequested)
         {
-            if (batches >= GetMaxDrainBatchesPerCycle(lane))
-                return;
+            if (batchRemaining == 0)
+            {
+                if (batches >= GetMaxDrainBatchesPerCycle(lane))
+                    return;
 
-            var remainingActions = GetRemainingDrainActions(lane, actionsClaimed);
-            if (remainingActions == 0)
-                return;
+                var remainingActions = GetRemainingDrainActions(lane, actionsClaimed);
+                if (remainingActions == 0)
+                    return;
+
+                batchRemaining = remainingActions == null
+                    ? GetDispatchBatchSize(lane)
+                    : Math.Min(GetDispatchBatchSize(lane), remainingActions.Value);
+            }
 
             using var scope = _scopeFactory.CreateScope();
             var storage = scope.ServiceProvider.GetRequiredService<IMuleStorage>();
-            var batchSize = remainingActions == null
-                ? GetDispatchBatchSize(lane)
-                : Math.Min(GetDispatchBatchSize(lane), remainingActions.Value);
+            // A bounded executor has room for at least one action after the wait.
+            // Keep the rest pending so another replica can claim them.
+            var batchSize = GetExecutionQueueCapacity(lane) > 0 ? 1 : batchRemaining;
             await _executor.WaitForCapacityAsync(lane, cancellationToken);
             var actions = await storage.ClaimPendingAsync(lane, batchSize, GetLockTimeout(), DateTimeOffset.UtcNow, cancellationToken);
 
             if (actions.Count == 0)
                 return;
 
-            batches++;
             actionsClaimed += actions.Count;
+            batchRemaining -= actions.Count;
+            if (batchSize > 1)
+                batchRemaining = 0;
             _metrics.RecordClaimed(lane, actions.Count);
             _metrics.RecordActivationRecovered(actions.Count);
 
             await _executor.EnqueueRangeAsync(actions, cancellationToken);
 
+            if (batchRemaining > 0)
+                continue;
+
+            batches++;
             if (!GetDrainUntilEmpty(lane))
                 return;
 
@@ -745,6 +759,12 @@ internal sealed class MuleDispatcherHostedService : BackgroundService
     {
         var laneValue = GetLaneSettings(lane)?.DispatchBatchSize;
         return Math.Max(1, laneValue > 0 ? laneValue.Value : _settings.DispatchBatchSize);
+    }
+
+    private int GetExecutionQueueCapacity(string lane)
+    {
+        var laneValue = GetLaneSettings(lane)?.ExecutionQueueCapacity;
+        return Math.Max(0, laneValue > 0 ? laneValue.Value : _settings.ExecutionQueueCapacity);
     }
 
     private int GetPriority(string lane)

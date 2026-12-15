@@ -344,6 +344,34 @@ public sealed class DispatcherCoverageTests
             alreadyCanceled.Token);
     }
 
+    [Theory]
+    [InlineData(0, 0, 3, 1)]
+    [InlineData(4, 0, 1, 3)]
+    [InlineData(0, 4, 1, 3)]
+    public async Task Claiming_Should_Keep_Unqueued_Work_Available_When_Executor_Is_Bounded(
+        int capacity, int laneCapacity, int expectedBatchSize, int expectedCalls)
+    {
+        var settings = new MuleSettings { ExecutionQueueCapacity = capacity, DispatchBatchSize = 3 };
+        settings.Lanes[MuleSettings.DefaultLane] = new MuleLaneSettings { ExecutionQueueCapacity = laneCapacity };
+        var storage = new ScriptedStorage();
+        var now = DateTimeOffset.UtcNow;
+        if (expectedBatchSize == 1)
+        {
+            for (var i = 0; i < 3; i++)
+                storage.Claims.Enqueue([CreateAction(now)]);
+        }
+        else
+        {
+            storage.Claims.Enqueue([CreateAction(now), CreateAction(now), CreateAction(now)]);
+        }
+
+        await InvokeAsync(new DispatcherFixture(settings, storage).Create(),
+            "ClaimAndDispatchLaneAsync", MuleSettings.DefaultLane, CancellationToken.None);
+
+        Assert.Equal(expectedCalls, storage.ClaimBatchSizes.Count);
+        Assert.All(storage.ClaimBatchSizes, size => Assert.Equal(expectedBatchSize, size));
+    }
+
     [Fact]
     public async Task Queue_Worker_Loops_Should_Observe_Errors_Then_Cancellation()
     {
@@ -744,6 +772,7 @@ public sealed class DispatcherCoverageTests
     private sealed class ScriptedStorage : IMuleStorage, IMuleExecutionStorage, IMuleCleanupStorage
     {
         public Queue<IReadOnlyCollection<DurableAction>> Claims { get; } = new();
+        public List<int> ClaimBatchSizes { get; } = new();
         public ConcurrentQueue<string> ClaimedLanes { get; } = new();
         public IReadOnlyCollection<string> PendingLanes { get; set; } = [];
         public DurableAction LockResult { get; set; }
@@ -769,6 +798,7 @@ public sealed class DispatcherCoverageTests
         public Task<IReadOnlyCollection<DurableAction>> ClaimPendingAsync(string lane, int batchSize, TimeSpan lockTimeout, DateTimeOffset now, CancellationToken cancellationToken = default)
         {
             ClaimedLanes.Enqueue(lane);
+            ClaimBatchSizes.Add(batchSize);
             ClaimCalls++;
             if (ClaimHandler != null)
                 return ClaimHandler(ClaimCalls, cancellationToken);
