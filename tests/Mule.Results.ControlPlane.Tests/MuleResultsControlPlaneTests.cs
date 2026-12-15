@@ -13,6 +13,45 @@ public sealed class MuleResultsControlPlaneTests
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task Projection_Should_Keep_Newer_Status_And_Map_Lifecycle_Events()
+    {
+        var projection = new MuleResultsControlPlaneProjection();
+        var identity = Identity();
+        var actionId = Ulid.NewUlid();
+        await projection.ProjectAsync(Envelope(identity, actionId, 10,
+            Progress(Ulid.NewUlid(), 1, 10, "Started"), MuleResultsControlPlaneContracts.ActionProgress, Now));
+        await projection.ProjectAsync(Envelope(identity, actionId, 9, new { },
+            Lifecycle(ControlPlaneEventKind.ActionCompleted), Now, kind: ControlPlaneEventKind.ActionCompleted));
+        Assert.Equal(ControlPlaneActionStatus.Locked, (await projection.GetActionAsync(actionId)).Action.Status);
+
+        var cases = new (ControlPlaneEventKind Kind, ControlPlaneActionStatus Status)[]
+        {
+            (ControlPlaneEventKind.ActionCreated, ControlPlaneActionStatus.Pending),
+            (ControlPlaneEventKind.ExecutionStarted, ControlPlaneActionStatus.Locked),
+            (ControlPlaneEventKind.AttemptStarted, ControlPlaneActionStatus.Locked),
+            (ControlPlaneEventKind.AttemptFailed, ControlPlaneActionStatus.Pending),
+            (ControlPlaneEventKind.RetryScheduled, ControlPlaneActionStatus.Pending),
+            (ControlPlaneEventKind.ActionCompleted, ControlPlaneActionStatus.Completed),
+            (ControlPlaneEventKind.ReplayCompleted, ControlPlaneActionStatus.Completed),
+            (ControlPlaneEventKind.RetriesExhausted, ControlPlaneActionStatus.Failed),
+            (ControlPlaneEventKind.ReplayFailed, ControlPlaneActionStatus.Failed),
+            (ControlPlaneEventKind.ActionCancelled, ControlPlaneActionStatus.Cancelled),
+            (ControlPlaneEventKind.ReplayAccepted, ControlPlaneActionStatus.Replayed)
+        };
+        long sequence = 10;
+        foreach (var item in cases)
+        {
+            await projection.ProjectAsync(Envelope(identity, actionId, ++sequence, new { },
+                Lifecycle(item.Kind), Now, kind: item.Kind));
+            Assert.Equal(item.Status, (await projection.GetActionAsync(actionId)).Action.Status);
+        }
+
+        await projection.ProjectAsync(Envelope(identity, actionId, ++sequence, new { },
+            Lifecycle(ControlPlaneEventKind.ActionCreated), Now, kind: ControlPlaneEventKind.ReplayRequested));
+        Assert.Equal(ControlPlaneActionStatus.Replayed, (await projection.GetActionAsync(actionId)).Action.Status);
+    }
+
+    [Fact]
     public async Task Projection_Tracks_Progress_Result_And_Queryable_Identity()
     {
         var projection = new MuleResultsControlPlaneProjection();

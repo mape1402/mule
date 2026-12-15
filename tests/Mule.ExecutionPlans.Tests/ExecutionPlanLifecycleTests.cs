@@ -9,6 +9,43 @@ using NSubstitute;
 public sealed class ExecutionPlanLifecycleTests
 {
     [Fact]
+    public async Task Hosted_Service_Should_Advance_Signals_And_Recover_On_Timeout()
+    {
+        var store = Substitute.For<IMuleExecutionPlanStore>();
+        var recovered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var advanced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var recoveries = 0;
+        store.GetActivePlanIdsAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            if (Interlocked.Increment(ref recoveries) >= 2) recovered.TrySetResult();
+            return ValueTask.FromResult<IReadOnlyCollection<Ulid>>([]);
+        });
+        store.GetAsync(Arg.Any<Ulid>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            advanced.TrySetResult();
+            return ValueTask.FromResult<MuleExecutionPlanSnapshot>(null);
+        });
+        await using var provider = Services(store);
+        provider.GetRequiredService<IOptions<MuleExecutionPlansOptions>>().Value.RecoveryInterval = TimeSpan.FromMilliseconds(50);
+        var signal = provider.GetRequiredService<MuleExecutionPlanSignal>();
+        var service = new MuleExecutionPlanHostedService(
+            provider.GetRequiredService<IServiceScopeFactory>(), signal,
+            provider.GetRequiredService<IOptions<MuleExecutionPlansOptions>>());
+        signal.Pulse(Ulid.NewUlid());
+        await service.StartAsync(CancellationToken.None);
+        try
+        {
+            await advanced.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await recovered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            await service.StopAsync(CancellationToken.None);
+            service.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task Subscriber_Should_Map_Terminal_Events_And_Extract_Error()
     {
         var store = Substitute.For<IMuleExecutionPlanStore>();
