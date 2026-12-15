@@ -129,6 +129,23 @@ jobs:
           echo "Line coverage: $LINE_COVERAGE%"
           echo "Branch coverage: $BRANCH_COVERAGE%"
 
+          if [[ -f "$COVERAGE_REPORT/Cobertura.xml" ]]; then
+            python3 - "$COVERAGE_REPORT/Cobertura.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          report = ET.parse(sys.argv[1])
+          for cls in report.findall('.//class'):
+              for line in cls.findall('./lines/line'):
+                  if line.get('hits') == '0' or (
+                      line.get('branch') == 'true' and
+                      not line.get('condition-coverage', '').startswith('100%')
+                  ):
+                      print(f"Uncovered {cls.get('filename')}:{line.get('number')} "
+                            f"hits={line.get('hits')} branches={line.get('condition-coverage', '-')}")
+          PY
+          fi
+
           awk -v actual="$LINE_COVERAGE" -v minimum="$COVERAGE_MINIMUM" 'BEGIN { exit actual >= minimum ? 0 : 1 }' || {
             echo "Line coverage must be at least $COVERAGE_MINIMUM%."
             exit 1
