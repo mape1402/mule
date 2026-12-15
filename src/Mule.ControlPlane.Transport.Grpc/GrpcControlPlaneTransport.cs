@@ -138,8 +138,8 @@ internal sealed class GrpcControlPlaneTransport : IControlPlaneReplicaTransport,
                     completion.TrySetResult(new ControlPlaneEventAck
                     {
                         ContiguousSequence = message.EventAck.ContiguousSequence,
-                        AcceptedEventIds = message.EventAck.AcceptedEventIds.Select(Ulid.Parse).ToArray(),
-                        RejectedEventIds = message.EventAck.RejectedEventIds.Select(Ulid.Parse).ToArray()
+                        AcceptedEventIds = message.EventAck.AcceptedEventIds.Select(static id => Ulid.Parse(id)).ToArray(),
+                        RejectedEventIds = message.EventAck.RejectedEventIds.Select(static id => Ulid.Parse(id)).ToArray()
                     });
                 }
                 else if (message.Command != null)

@@ -21,6 +21,67 @@ using Mule.ControlPlane.Transport.Grpc.Protocol;
 public sealed class GrpcControlPlaneEdgeTests
 {
     [Fact]
+    public void ServerRequiresScopeFactory()
+    {
+        Assert.Throws<ArgumentNullException>(() => new ControlPlaneGrpcService(null));
+    }
+
+    [Fact]
+    public void LocalReplicaRegistrationValidatesAndDeduplicates()
+    {
+        Assert.Throws<ArgumentNullException>(() => LocalControlPlaneTransportRegistrationExtensions.AddLocalReplicaTransport(null));
+        var services = new ServiceCollection();
+        var builder = new TestAgentBuilder(services);
+
+        Assert.Same(builder, builder.AddLocalReplicaTransport());
+        builder.AddLocalReplicaTransport();
+        var registration = Assert.Single(services.Where(service => service.ServiceType == typeof(IControlPlaneReplicaTransport)));
+        Assert.Equal(typeof(Transport.Local.LocalControlPlaneTransport), registration.ImplementationType);
+    }
+
+    [Fact]
+    public async Task ConnectionRechecksStateAfterAcquiringTheGate()
+    {
+        var transport = TransportWithoutAddress();
+        var gate = GetField<SemaphoreSlim>(transport, "_connectionGate");
+        await gate.WaitAsync();
+        var method = typeof(GrpcControlPlaneTransport).GetMethod("EnsureConnectedAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var identity = Identity();
+        var connection = (ValueTask)method.Invoke(transport, [identity, CancellationToken.None])!;
+        var reader = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SetConnectedState(transport, identity, reader.Task);
+        gate.Release();
+        await connection;
+        reader.SetResult();
+        await transport.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ReaderCompletesRepeatedAcknowledgements()
+    {
+        await using var transport = TransportWithoutAddress();
+        var pending = GetField<ConcurrentDictionary<string, TaskCompletionSource<ControlPlaneEventAck>>>(transport, "_acknowledgements");
+        var first = new TaskCompletionSource<ControlPlaneEventAck>();
+        var second = new TaskCompletionSource<ControlPlaneEventAck>();
+        var accepted = Ulid.NewUlid();
+        var rejected = Ulid.NewUlid();
+        pending["first"] = first;
+        pending["second"] = second;
+        await InvokeReaderAsync(transport, new SequenceReader<ServerMessage>(
+            new ServerMessage { EventAck = new EventAckMessage
+            {
+                BatchId = "first", ContiguousSequence = 1,
+                AcceptedEventIds = { accepted.ToString() }, RejectedEventIds = { rejected.ToString() }
+            } },
+            new ServerMessage { EventAck = new EventAckMessage { BatchId = "second", ContiguousSequence = 2 } }), CancellationToken.None);
+
+        Assert.Equal(1, (await first.Task).ContiguousSequence);
+        Assert.Equal(accepted, Assert.Single((await first.Task).AcceptedEventIds));
+        Assert.Equal(rejected, Assert.Single((await first.Task).RejectedEventIds));
+        Assert.Equal(2, (await second.Task).ContiguousSequence);
+    }
+
+    [Fact]
     public async Task ServerRejectsMissingAndEmptyHelloMessages()
     {
         using var server = CreateServer();
@@ -419,6 +480,11 @@ public sealed class GrpcControlPlaneEdgeTests
         PayloadType = ContractType.From("mule.cancel-action.v1"),
         CreatedOnUtc = DateTimeOffset.UtcNow
     };
+
+    private sealed class TestAgentBuilder(IServiceCollection services) : IControlPlaneAgentBuilder
+    {
+        public IServiceCollection Services { get; } = services;
+    }
 
     private sealed class SequenceReader<T>(params T[] values) : IAsyncStreamReader<T>
     {
