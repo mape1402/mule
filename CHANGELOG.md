@@ -4,8 +4,6 @@ All notable changes to Mule packages will be documented in this file.
 
 ## [Unreleased]
 
-## [v3.0.0] - 2026-11-14
-
 ### Added
 
 - Added the transport-neutral Mule Control Plane contract package with typed service, environment, instance, and contract identifiers; versioned lifecycle envelopes; heartbeats; command leases; dispatch tokens; and extensibility contracts.
