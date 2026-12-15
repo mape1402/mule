@@ -140,6 +140,28 @@ public sealed class ExecutionPlanEntityFrameworkTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Store_Should_Preserve_Failed_Step_Error_When_Independent_Branches_Finish()
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IMuleExecutionPlanStore>();
+        var model = Model(MuleExecutionPlanFailureMode.ContinueIndependentBranches, true);
+        await store.AddAsync(model.Plan, model.Steps);
+        var token = Ulid.NewUlid();
+        var ready = await store.ClaimReadyStepsAsync(model.Plan.Id, token, 10, Now.AddMinutes(1), Now);
+        var failedAction = Ulid.NewUlid();
+        var independentAction = Ulid.NewUlid();
+        await store.MarkEnqueuedAsync(ready.Single(x => x.Key == Reserve).Id, token, failedAction, Now);
+        await store.MarkEnqueuedAsync(ready.Single(x => x.Key.Value == "notify").Id, token, independentAction, Now);
+        await store.ApplyActionStatusAsync(failedAction, MuleExecutionPlanStepStatus.Failed, "boom", Now);
+
+        var transition = await store.ApplyActionStatusAsync(
+            independentAction, MuleExecutionPlanStepStatus.Completed, null, Now);
+
+        Assert.Equal(MuleExecutionPlanStatus.Failed, transition.Plan.Status);
+        Assert.Equal("boom", transition.Plan.Error);
+    }
+
+    [Fact]
     public async Task Store_Should_Recover_Expired_Claim_And_Reject_Stale_Replica()
     {
         var plan = Model();
