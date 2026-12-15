@@ -74,7 +74,17 @@ internal sealed class GrpcControlPlaneTransport : IControlPlaneReplicaTransport,
                 await reader;
                 continue;
             }
-            if (!await available)
+            bool hasCommands;
+            try
+            {
+                hasCommands = await available;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                hasCommands = false;
+            }
+
+            if (!hasCommands)
                 yield break;
         }
     }

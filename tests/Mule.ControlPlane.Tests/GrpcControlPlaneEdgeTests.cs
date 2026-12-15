@@ -244,6 +244,24 @@ public sealed class GrpcControlPlaneEdgeTests
     }
 
     [Fact]
+    public async Task CommandReaderCompletesWhenWaitingIsCancelled()
+    {
+        var identity = Identity();
+        var transport = TransportWithoutAddress();
+        var reader = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SetConnectedState(transport, identity, reader.Task);
+        using var cancellation = new CancellationTokenSource();
+        await using (var values = transport.ReadCommandsAsync(identity, cancellation.Token).GetAsyncEnumerator())
+        {
+            var move = values.MoveNextAsync().AsTask();
+            cancellation.Cancel();
+            Assert.False(await move);
+        }
+        reader.SetResult();
+        await transport.DisposeAsync();
+    }
+
+    [Fact]
     public async Task ConnectionIdentityMismatchForcesAReconnectAttempt()
     {
         var transport = TransportWithoutAddress();
