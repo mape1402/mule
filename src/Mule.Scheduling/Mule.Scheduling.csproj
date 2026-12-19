@@ -15,7 +15,7 @@
     <InternalsVisibleTo Include="Mule.Scheduling.EntityFrameworkCore.Tests" />
     <InternalsVisibleTo Include="Mule.Scheduling.ControlPlane.Tests" />
     <InternalsVisibleTo Include="Mule.Scheduling.Testing" />
-    <PackageReference Include="Cronos" Version="0.11.1" />
+    <PackageReference Include="Cronos" Version="0.13.0" />
     <ProjectReference Include="..\Mule\Mule.csproj" />
   </ItemGroup>
 </Project>
