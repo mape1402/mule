@@ -268,8 +268,11 @@ public sealed class GrpcControlPlaneEdgeTests
         Assert.Null(GetField<object>(transport, "_call"));
     }
 
+    /// <summary>
+    /// Verifies that the command reader stops on cancellation or queue completion and reconnects after reader completion.
+    /// </summary>
     [Fact]
-    public async Task CommandReaderStopsForCancellationCompletedReaderAndCompletedQueue()
+    public async Task CommandReaderStopsForCancellationAndCompletedQueueAndReconnectsForCompletedReader()
     {
         var identity = Identity();
         var cancelledTransport = TransportWithoutAddress();
@@ -284,13 +287,13 @@ public sealed class GrpcControlPlaneEdgeTests
         var readerTransport = TransportWithoutAddress();
         var readerCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         SetConnectedState(readerTransport, identity, readerCompletion.Task);
-        using (var stop = new CancellationTokenSource())
+        await using (var values = readerTransport.ReadCommandsAsync(identity).GetAsyncEnumerator())
         {
-            await using var values = readerTransport.ReadCommandsAsync(identity, stop.Token).GetAsyncEnumerator(stop.Token);
             var move = values.MoveNextAsync().AsTask();
             readerCompletion.SetResult();
-            stop.Cancel();
-            Assert.False(await move);
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => move);
+            Assert.Equal("A Control Plane gRPC address is required.", error.Message);
         }
         await readerTransport.DisposeAsync();
 
