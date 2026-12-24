@@ -47,12 +47,12 @@ public sealed class MuleTestingTests
     public async Task WaitForActionAsync_Should_Timeout_While_Polling()
     {
         var replayService = Substitute.For<IMuleReplayService>();
-        var harness = new MuleTestHarness(new FixedInMemoryMule([]), replayService);
+        var harness = new MuleTestHarness(new SlowEmptyInMemoryMule(), replayService);
 
         var error = await Assert.ThrowsAsync<TimeoutException>(() => harness.WaitForActionAsync(
             ActionKey.From("missing.action"),
             DurableActionStatus.Completed,
-            TimeSpan.FromMilliseconds(250)));
+            TimeSpan.FromMilliseconds(100)));
 
         Assert.Contains("missing.action", error.Message);
         Assert.Contains("Completed", error.Message);
@@ -190,5 +190,17 @@ public sealed class MuleTestingTests
         }
 
         public IReadOnlyCollection<DurableAction> Actions { get; }
+    }
+
+    private sealed class SlowEmptyInMemoryMule : IInMemoryMule
+    {
+        public IReadOnlyCollection<DurableAction> Actions
+        {
+            get
+            {
+                Thread.Sleep(TimeSpan.FromMilliseconds(300));
+                return [];
+            }
+        }
     }
 }
