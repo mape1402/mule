@@ -1,6 +1,6 @@
 # Mule
 
-[![Build](https://github.com/mape1402/mule/actions/workflows/build-and-release.yml/badge.svg)](https://github.com/mape1402/mule/actions/workflows/build-and-release.yml)
+[![Build](https://github.com/mape1402/mule/actions/workflows/library-verification.yml/badge.svg)](https://github.com/mape1402/mule/actions/workflows/library-verification.yml)
 [![NuGet](https://img.shields.io/nuget/v/Mule.DurableActions.svg)](https://www.nuget.org/packages/Mule.DurableActions)
 [![Downloads](https://img.shields.io/nuget/dt/Mule.DurableActions.svg)](https://www.nuget.org/packages/Mule.DurableActions)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
