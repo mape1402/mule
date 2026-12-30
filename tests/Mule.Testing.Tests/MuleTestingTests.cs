@@ -151,6 +151,35 @@ public sealed class MuleTestingTests
     }
 
     [Fact]
+    public async Task WaitForReplayAsync_Should_Complete_A_Normal_Poll_Before_Observing_Replay()
+    {
+        var requestId = Ulid.NewUlid();
+        var sourceId = Ulid.NewUlid();
+        var info = new MuleReplayInfo
+        {
+            RequestId = requestId,
+            ReplayOfActionId = sourceId,
+            ReplayRootActionId = sourceId,
+            ReplayActionId = Ulid.NewUlid(),
+            ReplaySequence = 1,
+            Status = MuleReplayStatus.Materialized,
+            ActionKey = Key,
+            RequestedOnUtc = DateTimeOffset.UtcNow,
+            ScheduleOnUtc = DateTimeOffset.UtcNow
+        };
+        var replayService = Substitute.For<IMuleReplayService>();
+        replayService.GetReplayAsync(requestId, Arg.Any<CancellationToken>())
+            .Returns((MuleReplayInfo)null, info);
+        var harness = new MuleTestHarness(new FixedInMemoryMule([]), replayService);
+
+        var observed = await harness.WaitForReplayAsync(requestId, MuleReplayStatus.Materialized,
+            timeout: TimeSpan.FromSeconds(10));
+
+        Assert.Same(info, observed);
+        await replayService.Received(2).GetReplayAsync(requestId, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task WaitForReplayAsync_Should_Propagate_Caller_Cancellation_During_Polling()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
