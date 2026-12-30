@@ -123,13 +123,15 @@ public sealed class MuleTestingTests
     {
         var replayService = Substitute.For<IMuleReplayService>();
         replayService.GetReplayAsync(Arg.Any<Ulid>(), Arg.Any<CancellationToken>())
-            .Returns((MuleReplayInfo)null);
+            .Returns(call => MissingReplayAfterCancellation(call.Arg<CancellationToken>()));
         var harness = new MuleTestHarness(new FixedInMemoryMule([]), replayService);
 
         await Assert.ThrowsAsync<TimeoutException>(() => harness.WaitForReplayAsync(
             Ulid.NewUlid(),
             MuleReplayStatus.Materialized,
-            TimeSpan.FromMilliseconds(50)));
+            TimeSpan.FromSeconds(1)));
+
+        await replayService.Received(1).GetReplayAsync(Arg.Any<Ulid>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -137,14 +139,65 @@ public sealed class MuleTestingTests
     {
         var replayService = Substitute.For<IMuleReplayService>();
         replayService.GetReplayAsync(Arg.Any<Ulid>(), Arg.Any<CancellationToken>())
-            .Returns((MuleReplayInfo)null);
+            .Returns(call => MissingReplayAfterCancellation(call.Arg<CancellationToken>()));
         var harness = new MuleTestHarness(new FixedInMemoryMule([]), replayService);
 
         var error = await Assert.ThrowsAsync<TimeoutException>(() => harness.WaitForReplayAsync(
             Ulid.NewUlid(),
-            timeout: TimeSpan.FromMilliseconds(50)));
+            timeout: TimeSpan.FromSeconds(1)));
 
         Assert.DoesNotContain("with status", error.Message);
+        await replayService.Received(1).GetReplayAsync(Arg.Any<Ulid>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task WaitForReplayAsync_Should_Propagate_Caller_Cancellation_During_Polling()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replayService = Substitute.For<IMuleReplayService>();
+        replayService.GetReplayAsync(Arg.Any<Ulid>(), Arg.Any<CancellationToken>())
+            .Returns(call => MissingReplayAfterCancellation(call.Arg<CancellationToken>(), entered));
+        var harness = new MuleTestHarness(new FixedInMemoryMule([]), replayService);
+        using var cancellation = new CancellationTokenSource();
+
+        var pending = harness.WaitForReplayAsync(Ulid.NewUlid(), timeout: TimeSpan.FromMinutes(1),
+            cancellationToken: cancellation.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        await replayService.Received(1).GetReplayAsync(Arg.Any<Ulid>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task WaitForReplayAsync_Should_Preserve_Already_Cancelled_Timeout_Behavior()
+    {
+        var replayService = Substitute.For<IMuleReplayService>();
+        var harness = new MuleTestHarness(new FixedInMemoryMule([]), replayService);
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAsync<TimeoutException>(() => harness.WaitForReplayAsync(
+            Ulid.NewUlid(), cancellationToken: cancellation.Token));
+
+        await replayService.DidNotReceive().GetReplayAsync(Arg.Any<Ulid>(), Arg.Any<CancellationToken>());
+    }
+
+    private static async ValueTask<MuleReplayInfo> MissingReplayAfterCancellation(
+        CancellationToken cancellationToken, TaskCompletionSource entered = null)
+    {
+        Assert.True(cancellationToken.CanBeCanceled);
+        entered?.TrySetResult();
+        try
+        {
+            // Hold the lookup until the supplied linked token cancels. The next
+            // polling delay must then exercise timeout/caller cancellation handling.
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        return null;
     }
 
     private static IHost CreateHost()
