@@ -58,6 +58,17 @@ jobs:
           dotnet list Mule.sln package --vulnerable --include-transitive --format json --no-restore > artifacts/security/audit.json
       - name: Run solution tests and collect coverage
         run: bash eng/verify.sh test
+      - name: Retain replay harness tests and coverage on every supported framework
+        shell: bash
+        run: |
+          for framework in net8.0 net9.0 net10.0; do
+            dotnet test tests/Mule.Testing.Tests/Mule.Testing.Tests.csproj \
+              --no-build --no-restore --configuration Release --framework "$framework" \
+              --filter 'FullyQualifiedName~Mule.Testing.Tests.MuleTestingTests' \
+              --logger "trx;LogFileName=replay-$framework.trx" \
+              --collect:'XPlat Code Coverage' --settings coverlet.runsettings \
+              --results-directory "artifacts/replay-timeout/$framework"
+          done
       - name: Retain verification reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -67,4 +78,5 @@ jobs:
             artifacts/coverage/
             artifacts/coverage-report/
             artifacts/security/
+            artifacts/replay-timeout/
           if-no-files-found: warn
